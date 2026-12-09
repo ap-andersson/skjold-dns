@@ -203,9 +203,10 @@ public static class InstanceEndpoints
             var id = await SeenAsync(http, members, hub);
             hub.Touch(id);
             http.Response.Headers.ETag = snapshot.ETag;
-            return http.Request.Headers.IfNoneMatch.ToString() == snapshot.ETag
-                ? Results.StatusCode(StatusCodes.Status304NotModified)
-                : Results.Ok(snapshot);
+            if (http.Request.Headers.IfNoneMatch.ToString() != snapshot.ETag)
+                return Results.Ok(snapshot);
+            hub.Applied(id, snapshot.Version); // it has this version already (see /events)
+            return Results.StatusCode(StatusCodes.Status304NotModified);
         }).Produces<ConfigSnapshot>().Produces(StatusCodes.Status304NotModified)
             .WithSummary("The full synced configuration, for members of the group. Supports If-None-Match.");
 
@@ -221,9 +222,13 @@ public static class InstanceEndpoints
                 http.Response.Headers.CacheControl = "no-cache";
 
                 // Catch up first: the member says which version it has (Last-Event-ID).
-                var json = hub.SnapshotJson(out var etag);
+                var json = hub.SnapshotJson(out var etag, out var version);
                 if (http.Request.Headers["Last-Event-ID"].ToString() != etag)
                     await WriteEventAsync(http, "config", json, etag, cancellationToken);
+                else
+                    // Already up to date, so nothing is sent and the member won't confirm it. Note it here:
+                    // after a restart this instance would otherwise show the member as catching up for good.
+                    hub.Applied(id, version);
                 await WriteEventAsync(http, "ping", time.GetUtcNow().ToUnixTimeMilliseconds().ToString(), null, cancellationToken);
 
                 Task<bool>? pending = null;

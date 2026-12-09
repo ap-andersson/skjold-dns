@@ -77,6 +77,35 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_member_that_is_already_up_to_date_counts_as_up_to_date()
+    {
+        // As after the primary restarts: the member reconnects with the current version, so nothing is
+        // sent and it confirms nothing. The primary must still know which version it runs.
+        var hub = _primary.Get<SyncHub>();
+        var id = Guid.NewGuid();
+        var credential = await _primary.Get<MemberStore>().AddAsync(id, "returning", null);
+        var etag = hub.Snapshot().ETag;
+        var version = _primary.Get<ConfigStore>().Version;
+        var member = _primary.CreateClient();
+        member.DefaultRequestHeaders.Authorization = new("Bearer", credential);
+
+        using (var poll = new HttpRequestMessage(HttpMethod.Get, "/api/sync/snapshot"))
+        {
+            poll.Headers.TryAddWithoutValidation("If-None-Match", etag);
+            Assert.Equal(HttpStatusCode.NotModified, (await member.SendAsync(poll, Token)).StatusCode);
+        }
+        Assert.Equal(version, hub.Get(id)?.AppliedVersion);
+
+        var other = Guid.NewGuid();
+        var otherCredential = await _primary.Get<MemberStore>().AddAsync(other, "returning-live", null);
+        member.DefaultRequestHeaders.Authorization = new("Bearer", otherCredential);
+        using var stream = new HttpRequestMessage(HttpMethod.Get, "/api/sync/events");
+        stream.Headers.TryAddWithoutValidation("Last-Event-ID", hub.Snapshot().ETag);
+        using var response = await member.SendAsync(stream, HttpCompletionOption.ResponseHeadersRead, Token);
+        await WaitFor(() => Task.FromResult(hub.Get(other)?.AppliedVersion == _primary.Get<ConfigStore>().Version));
+    }
+
+    [Fact]
     public async Task Join_codes_work_once()
     {
         using var admin = _primary.CreateAdminClient();

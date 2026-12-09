@@ -61,10 +61,11 @@ public sealed class SyncHub
     public ConfigSnapshot Snapshot() =>
         _config.Snapshot() with { Auth = _auth.Export(), Group = new GroupInfo(_config.Term, _members.Export()) };
 
-    public string SnapshotJson(out string etag)
+    public string SnapshotJson(out string etag, out long version)
     {
         var snapshot = Snapshot();
         etag = snapshot.ETag;
+        version = snapshot.Version;
         return JsonSerializer.Serialize(snapshot, _json);
     }
 
@@ -149,7 +150,7 @@ public sealed class SyncHub
         var version = _config.Version;
         if (Interlocked.Exchange(ref _lastBroadcast, version) == version)
             return;
-        var json = SnapshotJson(out var etag);
+        var json = SnapshotJson(out var etag, out _);
         foreach (var connection in _connections.Values)
             connection.Push(new SyncEvent(etag, json));
     }
