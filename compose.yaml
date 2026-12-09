@@ -4,8 +4,8 @@
 # "Join an existing setup" with a code from the first machine's Instances page.
 services:
   skjold:
-    image: skjold-dns:latest
-    build: .
+    image: ghcr.io/ap-andersson/skjold-dns:latest
+    # To build from source instead, replace the line above with "build: ."
     container_name: skjold
     restart: unless-stopped
     ports:

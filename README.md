@@ -1,4 +1,20 @@
-# SkjoldDNS
+<p align="center">
+  <img src="web/public/logo.svg" alt="SkjoldDNS logo" width="140">
+</p>
+
+<h1 align="center">SkjoldDNS</h1>
+
+<p align="center">
+  A DNS sinkhole for your home network, built to run on two or more machines in sync.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ap-andersson/skjold-dns/actions/workflows/ci.yml"><img src="https://github.com/ap-andersson/skjold-dns/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <a href="https://github.com/ap-andersson/skjold-dns/pkgs/container/skjold-dns"><img src="https://img.shields.io/badge/image-ghcr.io-2496ED?logo=docker&logoColor=white" alt="Container image"></a>
+</p>
+
+---
 
 A DNS sinkhole for your home network, in the spirit of Pi-hole: it stops ads and trackers for every device by answering their DNS questions. It's built from the start to run on two or more machines that stay in sync, so the network keeps working when one of them is down. *Skjold* is Norwegian for shield.
 
@@ -9,7 +25,7 @@ A DNS sinkhole for your home network, in the spirit of Pi-hole: it stops ads and
 - **Fast answers:** a cache that respects each answer's TTL and refreshes popular answers before they expire.
 - **Two or more instances:** join a new machine with a one-time code. Changes made on any instance reach the others within milliseconds, and any instance can take over as the primary.
 - **Privacy you choose:** record everything, hide domains, or hide domains and devices, and clean up what's already recorded.
-- **Stats:** a live query log, a timeline, and top domains and devices.
+- **Stats:** a live query log, a timeline, and top domains and devices, for one instance or all of them added up.
 - **API first:** everything the web UI does goes through a documented REST API, with API keys for scripts and dashboards.
 - **Small:** one container with no shell, running as a non-root user, with all data in one volume.
 
@@ -25,17 +41,21 @@ SkjoldDNS forwards questions to upstream resolvers, such as your router or 1.1.1
 - [Two or more instances](#two-or-more-instances)
 - [API](#api)
 - [Troubleshooting](#troubleshooting)
+- [How it works](#how-it-works)
 - [Development](#development)
+- [Roadmap](#roadmap)
 
 ## Quick start
 
-You need Docker with Compose. Ports 53 (DNS) and 8080 (web UI) must be free on the host.
+You need Docker with Compose. Ports 53 (DNS) and 8080 (web UI) must be free on the host. Images are published for amd64 and arm64 (Raspberry Pi 4 and newer).
 
 ```sh
-git clone <this repository> skjold-dns
-cd skjold-dns
-docker compose up -d --build
+mkdir skjold-dns && cd skjold-dns
+curl -LO https://raw.githubusercontent.com/ap-andersson/skjold-dns/main/compose.yaml
+docker compose up -d
 ```
+
+To build from source instead, clone the repository and replace `image:` with `build: .` in `compose.yaml`.
 
 1. Open `http://<host>:8080`, choose **Start a new setup**, and pick an admin password. DNS already works before this, but the web UI and API stay locked until a password is set.
 2. Try it from another machine: `dig @<host> doubleclick.net` should answer `0.0.0.0`.
@@ -114,7 +134,7 @@ Run SkjoldDNS on two machines, and your network keeps its DNS (and its blocking)
 - **You see where a change landed.** The web UI waits up to 2 seconds for the other instances to confirm, then says "On all 3 instances" or "On 2 of 3 instances. skjold-2 is offline and catches up when it's back."
 - **Pausing is shared.** "Pause blocking for 5 minutes" pauses every instance until the same moment. The Instances page warns when a machine's clock is more than 2 seconds off.
 - **DNS never waits for the primary.** Every instance answers from its own copy. When the primary is down, DNS keeps working everywhere; only changes fail, with a message saying why.
-- **Lists and logs are local.** Each instance downloads lists and keeps its query log by itself.
+- **Lists and logs are local.** Each instance downloads lists and keeps its query log by itself. The overview can still show one instance or all of them added up: the instance you're browsing asks the others when the page loads, and names any that don't answer.
 
 ### Changing the group
 
@@ -174,6 +194,39 @@ The container runs as user 1654 and must be able to write its data folder.
 
 With Docker's bridge network, IPv4 clients normally show their real addresses, but IPv6 clients (and some Docker setups) show up as the Docker gateway. For real addresses everywhere, use host networking: see the comments in `compose.yaml`.
 
+## How it works
+
+### Answering a question
+
+1. **Local DNS records** answer first. A name with local records is answered for every type (no data for types it doesn't have), so it never leaks upstream. Each A/AAAA record also answers the reverse (PTR) lookup for its address.
+2. **Blocking:** your own rules and the lists. An allow match always beats a block match. Blocked questions get `0.0.0.0` / `::` (other types get no data), or NXDOMAIN if you prefer.
+3. **The cache**, then the **upstreams** in order, with a timeout each. Each upstream query uses a fresh UDP socket and a random ID; a truncated answer is retried over TCP. If the answer contains a CNAME to a blocked domain, it's blocked.
+
+Matching follows Pi-hole: plain and hosts-file list entries match exactly, Adblock-style `||domain^` entries match the domain and its subdomains. Your own rules are exact, wildcard (domain and subdomains) or regular expressions (.NET's non-backtracking engine, so a bad pattern can't hang it). Each list is its own frozen set, so the query log can say which list blocked a question and turning a list off needs no rebuild.
+
+### The cache
+
+Answers are kept as upstream sent them, keyed by name, type, class and EDNS flags, for the smallest TTL in the answer (min and max are settings). Negative answers live for their SOA's negative TTL, at most an hour; failures and truncated answers aren't cached. Blocking is checked before the cache, so list changes apply at once. An answer that's used in the last 10% of its life is refreshed in the background (prefetch). Each instance has its own cache, emptied when upstream or cache settings change.
+
+### Storage
+
+One SQLite database for configuration and one for the query log, in the data folder, read with Dapper. The query log is written in batches from a queue, so DNS never waits for the disk; stats are SQL over the log. Downloaded lists are kept as files (with ETag/Last-Modified), so a restart doesn't need the network.
+
+### Several instances
+
+- The primary holds the configuration: settings, lists, rules, local records, the password hash, API key hashes and the member list. Every change raises a version.
+- Each replica keeps a Server-Sent Events stream open to the primary (`/api/sync/events`) and gets the whole configuration (a few KB) on every change, then confirms the version it applied. Replicas open the connection, so the primary never needs to reach them.
+- A change made on a replica is relayed to the primary with the replica's member credential, on behalf of the logged-in user.
+- Members authenticate with a credential issued when they join (only its hash is stored). Every instance knows every member's hash, so after "Make this the primary" the others can check the new primary, and the stats of one instance can be read by another.
+- Promotions raise a group *term*. The highest term wins, then the lowest instance id, so two primaries can't keep flipping. An old primary that comes back always asks before rejoining.
+
+### Security notes
+
+- The admin password is stored with PBKDF2-SHA256 (600,000 iterations); API keys and member credentials are random, and only their SHA-256 is stored.
+- The UI uses an HttpOnly, SameSite=Strict cookie. Requests that change something also need an `X-Skjold` header (the UI sends it), which blocks cross-site form posts. API keys don't need it.
+- Everything, including sync between instances, is plain HTTP. That's fine on a home network you trust; otherwise put a TLS reverse proxy in front.
+- On a fresh instance, whoever opens the web UI first sets the password. Set `Skjold__AdminPassword` to avoid that.
+
 ## Development
 
 You need the .NET 10 SDK and Node 22 or newer.
@@ -202,7 +255,25 @@ web/                 React web UI (Vite, TypeScript, TanStack Query, shadcn/ui, 
 tests/               xUnit tests, including DNS over real sockets and several instances syncing
 ```
 
-[PLAN.md](PLAN.md) has the design decisions and what's next.
+The TypeScript version is pinned to 5.9: `openapi-typescript` needs the TypeScript 5 API. The OpenAPI document marks every property as required, so the generated types don't make everything optional.
+
+## Roadmap
+
+Ideas, roughly in order of interest. None of them are promised.
+
+- TLS for the web UI, the API and sync between instances
+- The primary serves downloaded lists to the replicas (fewer downloads, identical lists everywhere)
+- Prometheus metrics endpoint
+- DNS over HTTPS/TLS upstreams, and conditional forwarding (one domain to your router, the rest elsewhere)
+- Local CNAME records
+- Serve stale answers from the cache when no upstream answers
+- Automatic primary failover
+- Query log across all instances, like the overview
+- Per-device and per-group rules
+- Adlists from local files
+- Query log: click a device or domain to filter, CSV export
+- Interactive API docs on top of `/openapi/v1.json`
+- A Docker health check (the image has no shell or curl), Native AOT, and fuzzing the DNS parser
 
 ## License
 

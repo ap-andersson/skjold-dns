@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1
 
+# The web UI and server are built once, on the build machine's own platform (the output runs anywhere);
+# only the runtime stage is per platform. That keeps arm64 builds on an amd64 machine fast.
+
 # --- Web UI ---
-FROM node:22-alpine AS web
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
@@ -9,7 +12,7 @@ COPY web/ ./
 RUN npm run build
 
 # --- Server ---
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY global.json Directory.Build.props ./
 COPY src/Skjold.Dns/Skjold.Dns.csproj src/Skjold.Dns/

@@ -486,3 +486,6 @@ $RECYCLE.BIN/
 src/Skjold.Server/wwwroot/
 node_modules/
 web/dist/
+
+# Local planning notes (not published)
+PLAN.md
