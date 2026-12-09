@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="..\Skjold.Dns\Skjold.Dns.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.1.100" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+  </ItemGroup>
+</Project>

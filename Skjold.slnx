@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Skjold.Dns/Skjold.Dns.csproj" />
+    <Project Path="src/Skjold.Server/Skjold.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Skjold.Dns.Tests/Skjold.Dns.Tests.csproj" />
+    <Project Path="tests/Skjold.Server.Tests/Skjold.Server.Tests.csproj" />
+  </Folder>
+</Solution>

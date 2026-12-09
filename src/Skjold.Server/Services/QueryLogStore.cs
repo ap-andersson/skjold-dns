@@ -1,0 +1,260 @@
+using System.Text;
+using Dapper;
+using Skjold.Dns.Filtering;
+using Skjold.Dns.Protocol;
+using Skjold.Dns.Server;
+using Skjold.Server.Data;
+
+namespace Skjold.Server.Services;
+
+public sealed record QueryLogItem(
+    long Id, DateTimeOffset Timestamp, string Client, DnsProtocol Protocol, string Name, string Type, QueryStatus Status,
+    string RCode, FilterSource BlockSource, long BlockSourceId, string? BlockSourceName, string? BlockedCname,
+    string? Upstream, double DurationMs);
+
+public sealed record QueryLogPage(IReadOnlyList<QueryLogItem> Items, long? NextBefore);
+
+public sealed record QueryLogFilter(
+    int Limit = 100, long? Before = null, string? Client = null, string? Domain = null, QueryStatus[]? Status = null,
+    DateTimeOffset? From = null, DateTimeOffset? To = null);
+
+public sealed record StatsSummary(
+    DateTimeOffset From, DateTimeOffset To, long TotalQueries, long BlockedQueries, double BlockedPercent,
+    long ForwardedQueries, long CachedQueries, long LocalQueries, long FailedQueries, long UniqueDomains, long UniqueClients,
+    double AverageUpstreamMs);
+
+public sealed record TimelineBucket(DateTimeOffset Start, long Total, long Blocked, long Allowed);
+
+public sealed record TopItem(string Name, long Count);
+
+public sealed record CountByName(string Name, long Count);
+
+public enum TopKind
+{
+    Domains,
+    BlockedDomains,
+    Clients,
+    BlockedClients,
+}
+
+/// <summary>Reads the query log and computes stats with SQL aggregations.</summary>
+public sealed class QueryLogStore(Database database, ConfigStore config)
+{
+    private const string BlockedStatuses = "(2, 3)";
+    /// <summary>Answered without blocking: forwarded, allowed by a rule (both possibly from cache), or local.</summary>
+    private const string AllowedStatuses = "(0, 1, 6)";
+    private const string UpstreamAnswered = "status IN (0, 1) AND upstream IS NOT NULL AND upstream <> 'cache'";
+
+    public async Task<QueryLogPage> QueryAsync(QueryLogFilter filter, CancellationToken cancellationToken)
+    {
+        var limit = Math.Clamp(filter.Limit, 1, 1000);
+        var sql = new StringBuilder(
+            """
+            SELECT id, ts, client, protocol, name, type, status, rcode, block_source AS BlockSource,
+                   block_source_id AS BlockSourceId, blocked_cname AS BlockedCname, upstream, duration_ms AS DurationMs
+            FROM queries WHERE 1 = 1
+            """);
+        var parameters = new DynamicParameters();
+        if (filter.Before is { } before)
+        {
+            sql.Append(" AND id < @before");
+            parameters.Add("before", before);
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Client))
+        {
+            sql.Append(" AND client = @client");
+            parameters.Add("client", filter.Client.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Domain))
+        {
+            sql.Append(" AND name LIKE @domain ESCAPE '\\'");
+            parameters.Add("domain", "%" + EscapeLike(filter.Domain.Trim().ToLowerInvariant()) + "%");
+        }
+
+        if (filter.Status is { Length: > 0 } statuses)
+        {
+            sql.Append(" AND status IN @statuses");
+            parameters.Add("statuses", statuses.Select(s => (int)s).ToArray());
+        }
+
+        if (filter.From is { } from)
+        {
+            sql.Append(" AND ts >= @from");
+            parameters.Add("from", from.ToUnixTimeMilliseconds());
+        }
+
+        if (filter.To is { } to)
+        {
+            sql.Append(" AND ts < @to");
+            parameters.Add("to", to.ToUnixTimeMilliseconds());
+        }
+
+        sql.Append(" ORDER BY id DESC LIMIT @limit");
+        parameters.Add("limit", limit + 1);
+
+        await using var connection = await database.OpenLogAsync(cancellationToken);
+        var rows = (await connection.QueryAsync<Row>(new CommandDefinition(sql.ToString(), parameters, cancellationToken: cancellationToken))).ToList();
+        var hasMore = rows.Count > limit;
+        var items = rows.Take(limit).Select(ToItem).ToList();
+        return new QueryLogPage(items, hasMore ? items[^1].Id : null);
+    }
+
+    public async Task<StatsSummary> SummaryAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken)
+    {
+        await using var connection = await database.OpenLogAsync(cancellationToken);
+        var row = await connection.QuerySingleAsync<SummaryRow>(new CommandDefinition(
+            $"""
+            SELECT COUNT(*) AS Total,
+                   COALESCE(SUM(status IN {BlockedStatuses}), 0) AS Blocked,
+                   COALESCE(SUM({UpstreamAnswered}), 0) AS Forwarded,
+                   COALESCE(SUM(status IN (0, 1) AND upstream = 'cache'), 0) AS Cached,
+                   COALESCE(SUM(status = 6), 0) AS Local,
+                   COALESCE(SUM(status = 4), 0) AS Failed,
+                   COUNT(DISTINCT name) AS Domains,
+                   COUNT(DISTINCT client) AS Clients,
+                   COALESCE(AVG(CASE WHEN {UpstreamAnswered} THEN duration_ms END), 0) AS AvgMs
+            FROM queries WHERE ts >= @from AND ts < @to
+            """,
+            new { from = from.ToUnixTimeMilliseconds(), to = to.ToUnixTimeMilliseconds() }, cancellationToken: cancellationToken));
+
+        var percent = row.Total == 0 ? 0 : Math.Round(100.0 * row.Blocked / row.Total, 1);
+        return new StatsSummary(from, to, row.Total, row.Blocked, percent, row.Forwarded, row.Cached, row.Local, row.Failed, row.Domains, row.Clients,
+            Math.Round(row.AvgMs, 1));
+    }
+
+    public async Task<IReadOnlyList<TimelineBucket>> TimelineAsync(
+        DateTimeOffset from, DateTimeOffset to, TimeSpan bucket, CancellationToken cancellationToken)
+    {
+        var bucketMs = (long)bucket.TotalMilliseconds;
+        var start = from.ToUnixTimeMilliseconds() / bucketMs * bucketMs;
+        await using var connection = await database.OpenLogAsync(cancellationToken);
+        var rows = (await connection.QueryAsync<TimelineRow>(new CommandDefinition(
+            $"""
+            SELECT (ts / @bucketMs) * @bucketMs AS Bucket, COUNT(*) AS Total,
+                   SUM(status IN {BlockedStatuses}) AS Blocked, SUM(status IN {AllowedStatuses}) AS Allowed
+            FROM queries WHERE ts >= @start AND ts < @to
+            GROUP BY Bucket
+            """,
+            new { bucketMs, start, to = to.ToUnixTimeMilliseconds() }, cancellationToken: cancellationToken)))
+            .ToDictionary(r => r.Bucket);
+
+        // Fill empty buckets so charts have a continuous axis.
+        var result = new List<TimelineBucket>();
+        for (var t = start; t < to.ToUnixTimeMilliseconds(); t += bucketMs)
+        {
+            var row = rows.GetValueOrDefault(t);
+            result.Add(new TimelineBucket(DateTimeOffset.FromUnixTimeMilliseconds(t), row?.Total ?? 0, row?.Blocked ?? 0, row?.Allowed ?? 0));
+        }
+
+        return result;
+    }
+
+    public async Task<IReadOnlyList<TopItem>> TopAsync(
+        TopKind kind, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken cancellationToken)
+    {
+        var (column, condition) = kind switch
+        {
+            TopKind.Domains => ("name", $"status IN {AllowedStatuses}"),
+            TopKind.BlockedDomains => ("name", $"status IN {BlockedStatuses}"),
+            TopKind.Clients => ("client", "1 = 1"),
+            TopKind.BlockedClients => ("client", $"status IN {BlockedStatuses}"),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+
+        await using var connection = await database.OpenLogAsync(cancellationToken);
+        var rows = await connection.QueryAsync<CountRow>(new CommandDefinition(
+            $"""
+            SELECT {column} AS Name, COUNT(*) AS Count FROM queries
+            WHERE ts >= @from AND ts < @to AND {condition}
+            GROUP BY {column} ORDER BY Count DESC LIMIT @limit
+            """,
+            new { from = from.ToUnixTimeMilliseconds(), to = to.ToUnixTimeMilliseconds(), limit = Math.Clamp(limit, 1, 100) },
+            cancellationToken: cancellationToken));
+        return rows.Select(r => new TopItem(r.Name, r.Count)).ToList();
+    }
+
+    public async Task<IReadOnlyList<CountByName>> QueryTypesAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken)
+    {
+        await using var connection = await database.OpenLogAsync(cancellationToken);
+        var rows = await connection.QueryAsync<(long Type, long Count)>(new CommandDefinition(
+            "SELECT type, COUNT(*) FROM queries WHERE ts >= @from AND ts < @to GROUP BY type ORDER BY 2 DESC",
+            new { from = from.ToUnixTimeMilliseconds(), to = to.ToUnixTimeMilliseconds() }, cancellationToken: cancellationToken));
+        return rows.Select(r => new CountByName(DnsType.ToName((ushort)r.Type), r.Count)).ToList();
+    }
+
+    public async Task<IReadOnlyList<CountByName>> UpstreamsAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken)
+    {
+        await using var connection = await database.OpenLogAsync(cancellationToken);
+        var rows = await connection.QueryAsync<CountRow>(new CommandDefinition(
+            $"""
+            SELECT CASE WHEN status IN {BlockedStatuses} THEN 'blocked'
+                        WHEN upstream IS NULL THEN 'none'
+                        ELSE upstream END AS Name, COUNT(*) AS Count
+            FROM queries WHERE ts >= @from AND ts < @to GROUP BY 1 ORDER BY 2 DESC
+            """,
+            new { from = from.ToUnixTimeMilliseconds(), to = to.ToUnixTimeMilliseconds() }, cancellationToken: cancellationToken));
+        return rows.Select(r => new CountByName(r.Name, r.Count)).ToList();
+    }
+
+    public string? SourceName(FilterSource source, long id) => source switch
+    {
+        FilterSource.List => config.Adlists.FirstOrDefault(a => a.Id == id) is { } a ? a.Name ?? a.Url : $"list #{id} (removed)",
+        FilterSource.Rule => config.Rules.FirstOrDefault(r => r.Id == id) is { } r ? r.Value : $"rule #{id} (removed)",
+        FilterSource.LocalRecord => config.LocalRecords.FirstOrDefault(r => r.Id == id) is { } l ? $"local record {l.Name}" : $"local record #{id} (removed)",
+        _ => null,
+    };
+
+    private QueryLogItem ToItem(Row r) => new(
+        r.Id, DateTimeOffset.FromUnixTimeMilliseconds(r.Ts), r.Client, (DnsProtocol)r.Protocol, r.Name, DnsType.ToName((ushort)r.Type),
+        (QueryStatus)r.Status, ((DnsRCode)r.RCode).ToString().ToUpperInvariant(), (FilterSource)r.BlockSource, r.BlockSourceId,
+        SourceName((FilterSource)r.BlockSource, r.BlockSourceId), r.BlockedCname, r.Upstream, r.DurationMs);
+
+    private static string EscapeLike(string value) =>
+        value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
+    private sealed class Row
+    {
+        public long Id { get; set; }
+        public long Ts { get; set; }
+        public string Client { get; set; } = "";
+        public long Protocol { get; set; }
+        public string Name { get; set; } = "";
+        public long Type { get; set; }
+        public long Status { get; set; }
+        public long RCode { get; set; }
+        public long BlockSource { get; set; }
+        public long BlockSourceId { get; set; }
+        public string? BlockedCname { get; set; }
+        public string? Upstream { get; set; }
+        public double DurationMs { get; set; }
+    }
+
+    private sealed class SummaryRow
+    {
+        public long Total { get; set; }
+        public long Blocked { get; set; }
+        public long Forwarded { get; set; }
+        public long Cached { get; set; }
+        public long Local { get; set; }
+        public long Failed { get; set; }
+        public long Domains { get; set; }
+        public long Clients { get; set; }
+        public double AvgMs { get; set; }
+    }
+
+    private sealed class TimelineRow
+    {
+        public long Bucket { get; set; }
+        public long Total { get; set; }
+        public long Blocked { get; set; }
+        public long Allowed { get; set; }
+    }
+
+    private sealed class CountRow
+    {
+        public string Name { get; set; } = "";
+        public long Count { get; set; }
+    }
+}
