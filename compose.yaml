@@ -1,7 +1,7 @@
 # SkjoldDNS: DNS on port 53, web UI and API on port 8080.
 #
-# For a second machine, use the same file there and make it a replica, either in the UI
-# (Instances page) or on first start with the two commented-out variables below.
+# For a second machine, use the same file there, open its web UI and choose
+# "Join an existing setup" with a code from the first machine's Instances page.
 services:
   skjold:
     image: skjold-dns:latest
@@ -19,8 +19,8 @@ services:
       # Upstreams for a fresh install; change them later under Settings.
       Skjold__DefaultUpstreams__0: 1.1.1.1
       Skjold__DefaultUpstreams__1: 9.9.9.9
-      # Skjold__Role: Replica
-      # Skjold__PrimaryUrl: http://192.168.1.2:8080
+      # If your router redirects DNS to outside servers back to this machine, use the
+      # router's address here instead, or SkjoldDNS ends up asking itself (see README).
 
     # Bridge networking (above) is simplest, but Docker may hide your devices' real IP
     # addresses, so every query looks like it came from the Docker gateway. For per-device

@@ -27,9 +27,9 @@ export function Layout() {
     <div className="min-h-dvh">
       <header className="border-b bg-card">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
-          <NavLink to="/" className="flex items-center gap-2 rounded-sm">
-            <Shield className="size-7" />
-            <span className="font-display text-lg">Skjold</span>
+          <NavLink to="/" className="flex items-center gap-2.5 rounded-sm">
+            <Shield className="size-9" />
+            <span className="font-display text-2xl">SkjoldDNS</span>
           </NavLink>
           {status && (
             <span className="text-sm text-muted-foreground" title={`Instance ${status.instance.id}`}>

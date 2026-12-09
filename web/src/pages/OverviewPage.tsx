@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { useQueryTypes, useStatus, useSummary, useTimeline, useTop, useUpstreamStats } from "@/api/hooks";
+import { useQueryTypes, useSettings, useStatus, useSummary, useTimeline, useTop, useUpstreamStats } from "@/api/hooks";
+import { Panel } from "@/components/Panel";
 import { RankedList } from "@/components/RankedList";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -31,9 +32,14 @@ export function OverviewPage() {
   const { data: status } = useStatus();
   const { data: summary } = useSummary(hours);
   const { data: timeline } = useTimeline(hours);
-  const topBlocked = useTop("BlockedDomains", hours);
-  const topAllowed = useTop("Domains", hours);
-  const topClients = useTop("Clients", hours);
+  // Lists the privacy setting keeps empty aren't shown (Settings → Privacy).
+  const { data: settings } = useSettings();
+  const privacy = settings?.queryLogPrivacy ?? "Everything";
+  const showDomains = privacy === "Everything";
+  const showClients = privacy !== "HideDomainsAndClients";
+  const topBlocked = useTop("BlockedDomains", hours, showDomains);
+  const topAllowed = useTop("Domains", hours, showDomains);
+  const topClients = useTop("Clients", hours, showClients);
   const types = useQueryTypes(hours);
   const upstreams = useUpstreamStats(hours);
 
@@ -45,7 +51,7 @@ export function OverviewPage() {
   };
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-5">
       <section>
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-3xl">
@@ -59,15 +65,20 @@ export function OverviewPage() {
             )}
             {summary && status && (
               <p className="mt-3 max-w-2xl text-muted-foreground">
-                That is {formatPercent(summary.blockedPercent)} of everything asked by{" "}
-                {formatNumber(summary.uniqueClients)} {summary.uniqueClients === 1 ? "device" : "devices"}. Skjold is
-                guarding with {formatNumber(status.filter.blockedDomains)} domains from {status.filter.enabledLists}{" "}
-                {status.filter.enabledLists === 1 ? "list" : "lists"}
+                That is {formatPercent(summary.blockedPercent)} of everything asked
+                {showClients &&
+                  summary.uniqueClients > 0 &&
+                  ` by ${formatNumber(summary.uniqueClients)} ${summary.uniqueClients === 1 ? "device" : "devices"}`}
+                . Skjold is guarding with {formatNumber(status.filter.blockedDomains)} domains from{" "}
+                {status.filter.enabledLists} {status.filter.enabledLists === 1 ? "list" : "lists"}
                 {status.filter.enabledRules > 0 && ` and ${status.filter.enabledRules} of your own rules`}
-                {summary.averageUpstreamMs > 0 && `, and upstream answers take ${summary.averageUpstreamMs} ms on average`}.
+                {summary.averageUpstreamMs > 0 &&
+                  `, and upstream answers take ${summary.averageUpstreamMs} ms on average`}
+                .
                 {summary.cachedQueries > 0 &&
                   ` ${formatPercent(
-                    Math.round((1000 * summary.cachedQueries) / (summary.cachedQueries + summary.forwardedQueries)) / 10,
+                    Math.round((1000 * summary.cachedQueries) / (summary.cachedQueries + summary.forwardedQueries)) /
+                      10,
                   )} of the answers came straight from Skjold's cache.`}
               </p>
             )}
@@ -81,7 +92,9 @@ export function OverviewPage() {
                 aria-pressed={r.hours === hours}
                 className={cn(
                   "rounded-sm px-3 py-1 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                  r.hours === hours ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+                  r.hours === hours
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {r.label}
@@ -90,32 +103,55 @@ export function OverviewPage() {
           </div>
         </div>
 
-        <ChartContainer config={chartConfig} className="aspect-auto h-64 w-full">
-          <BarChart data={timeline ?? []} barCategoryGap="12%" margin={{ left: 0, right: 0 }}>
-            <CartesianGrid vertical={false} />
-            <XAxis dataKey="start" tickFormatter={tickFormat} tickLine={false} axisLine={false} minTickGap={48} />
-            <YAxis width={40} tickLine={false} axisLine={false} allowDecimals={false} />
-            <ChartTooltip
-              cursor={{ fill: "var(--muted)" }}
-              content={<ChartTooltipContent labelFormatter={(_, payload) => payload?.[0] && tickFormat(payload[0].payload.start)} />}
-            />
-            <Bar dataKey="allowed" stackId="q" fill="var(--color-allowed)" isAnimationActive={false} />
-            <Bar dataKey="blocked" stackId="q" fill="var(--color-blocked)" isAnimationActive={false} />
-          </BarChart>
-        </ChartContainer>
-        <div className="mt-2 flex gap-5 text-sm text-muted-foreground">
-          <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-allowed" /> Let through</span>
-          <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-blocked" /> Stopped</span>
-        </div>
+        <Panel
+          title="Questions over time"
+          actions={
+            <div className="flex gap-5 text-sm text-muted-foreground">
+              <span className="flex items-center gap-1.5">
+                <span className="size-2.5 rounded-sm bg-allowed" /> Let through
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="size-2.5 rounded-sm bg-blocked" /> Stopped
+              </span>
+            </div>
+          }
+        >
+          <ChartContainer config={chartConfig} className="aspect-auto h-64 w-full">
+            <BarChart data={timeline ?? []} barCategoryGap="12%" margin={{ left: 0, right: 0 }}>
+              <CartesianGrid vertical={false} />
+              <XAxis dataKey="start" tickFormatter={tickFormat} tickLine={false} axisLine={false} minTickGap={48} />
+              <YAxis width={40} tickLine={false} axisLine={false} allowDecimals={false} />
+              <ChartTooltip
+                cursor={{ fill: "var(--muted)" }}
+                content={
+                  <ChartTooltipContent
+                    labelFormatter={(_, payload) => payload?.[0] && tickFormat(payload[0].payload.start)}
+                  />
+                }
+              />
+              <Bar dataKey="allowed" stackId="q" fill="var(--color-allowed)" isAnimationActive={false} />
+              <Bar dataKey="blocked" stackId="q" fill="var(--color-blocked)" isAnimationActive={false} />
+            </BarChart>
+          </ChartContainer>
+        </Panel>
       </section>
 
-      <div className="grid gap-10 md:grid-cols-3">
-        <RankedList title="Most stopped" tone="blocked" items={topBlocked.data} empty="Nothing stopped yet." />
-        <RankedList title="Most asked for" items={topAllowed.data} empty="No queries yet." />
-        <RankedList title="Busiest devices" tone="neutral" items={topClients.data} empty="No devices have asked anything yet." />
-      </div>
-
-      <div className="grid gap-10 md:grid-cols-3">
+      {/* One grid, so the lists close ranks when the privacy setting hides some. */}
+      <div className="grid gap-5 md:grid-cols-3">
+        {showDomains && (
+          <>
+            <RankedList title="Most stopped" tone="blocked" items={topBlocked.data} empty="Nothing stopped yet." />
+            <RankedList title="Most asked for" items={topAllowed.data} empty="No queries yet." />
+          </>
+        )}
+        {showClients && (
+          <RankedList
+            title="Busiest devices"
+            tone="neutral"
+            items={topClients.data}
+            empty="No devices have asked anything yet."
+          />
+        )}
         <RankedList title="Record types" tone="neutral" items={types.data} empty="No queries yet." />
         <RankedList
           title="Answered by"

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, call, type Schemas } from "@/api/client";
 import { useAction, useInstances } from "@/api/hooks";
+import { Panel, PanelTable } from "@/components/Panel";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Field } from "@/components/Field";
 import { JoinForm } from "@/components/JoinForm";
@@ -34,14 +35,13 @@ export function InstancesPage() {
         description="Run Skjold on two or more machines so DNS keeps working when one is down. One instance is the primary; the others copy its lists, rules, settings and password. You can make changes on any of them."
       />
 
-      <div className="grid gap-10 lg:grid-cols-[1fr_1fr]">
-        <section>
-          <h2 className="font-wide mb-4 font-semibold">This instance</h2>
+      <div className="grid items-start gap-5 lg:grid-cols-[1fr_1fr]">
+        <Panel title="This instance">
           {/* Re-mount when the saved values change, so the form shows them. */}
           <InstanceForm key={JSON.stringify(toInput(self))} instance={self} />
-        </section>
+        </Panel>
 
-        <section className="space-y-10">
+        <div className="space-y-5">
           {self.role === "Replica" ? (
             <ReplicaStatus instance={self} />
           ) : (
@@ -56,7 +56,7 @@ export function InstancesPage() {
               )}
             </>
           )}
-        </section>
+        </div>
       </div>
     </>
   );
@@ -82,14 +82,10 @@ function Members({ self, members }: { self: Schemas["InstanceResponse"]; members
   );
 
   return (
-    <div>
-      <div className="mb-4 flex items-start justify-between gap-4">
-        <div>
-          <h2 className="font-wide mb-1 font-semibold">Other instances</h2>
-          <p className="text-sm text-muted-foreground">
-            They copy everything from this instance, the primary. Changes reach them within a second.
-          </p>
-        </div>
+    <Panel
+      title="Other instances"
+      description="They copy everything from this instance, the primary. Changes reach them within a second."
+      actions={
         <Button
           className="shrink-0"
           disabled={create.isPending}
@@ -101,8 +97,9 @@ function Members({ self, members }: { self: Schemas["InstanceResponse"]; members
         >
           Add an instance
         </Button>
-      </div>
-      <div className="rounded-md border bg-card">
+      }
+    >
+      <PanelTable>
         <Table>
           <TableHeader>
             <TableRow>
@@ -164,10 +161,10 @@ function Members({ self, members }: { self: Schemas["InstanceResponse"]; members
             )}
           </TableBody>
         </Table>
-      </div>
+      </PanelTable>
       {/* Re-mount per code so the countdown starts fresh. */}
       <JoinCodeDialog key={code?.code ?? "none"} code={code} onClose={() => setCode(null)} />
-    </div>
+    </Panel>
   );
 }
 
@@ -235,31 +232,32 @@ export function Superseded({ instance }: { instance: Schemas["InstanceResponse"]
     "Left the group. This instance now stands on its own.",
   );
   return (
-    <div className="space-y-4">
-      <h2 className="font-wide font-semibold">{superseded.name} is now the primary</h2>
-      <p>
-        {superseded.name} was made the primary while this instance was away. This instance still answers DNS with its
-        own settings, but refuses changes until you decide.
-      </p>
-      <p className="text-sm text-muted-foreground">
-        Rejoining replaces this instance's lists, rules, settings and password with {superseded.name}'s. Anything
-        changed here while the two were apart is dropped.
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={() => rejoin.mutate(undefined)} disabled={rejoin.isPending}>
-          Rejoin as a replica
-        </Button>
-        <ConfirmButton
-          variant="outline"
-          title="Leave the group?"
-          description={`This instance keeps its own settings and stands on its own. ${superseded.name} and the others carry on without it; remove it there.`}
-          confirmLabel="Leave the group"
-          onConfirm={() => leave.mutate(undefined)}
-        >
-          Leave the group
-        </ConfirmButton>
+    <Panel title={`${superseded.name} is now the primary`}>
+      <div className="space-y-4">
+        <p>
+          {superseded.name} was made the primary while this instance was away. This instance still answers DNS with its
+          own settings, but refuses changes until you decide.
+        </p>
+        <p className="text-sm text-muted-foreground">
+          Rejoining replaces this instance's lists, rules, settings and password with {superseded.name}'s. Anything
+          changed here while the two were apart is dropped.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => rejoin.mutate(undefined)} disabled={rejoin.isPending}>
+            Rejoin as a replica
+          </Button>
+          <ConfirmButton
+            variant="outline"
+            title="Leave the group?"
+            description={`This instance keeps its own settings and stands on its own. ${superseded.name} and the others carry on without it; remove it there.`}
+            confirmLabel="Leave the group"
+            onConfirm={() => leave.mutate(undefined)}
+          >
+            Leave the group
+          </ConfirmButton>
+        </div>
       </div>
-    </div>
+    </Panel>
   );
 }
 
@@ -267,12 +265,10 @@ export function Superseded({ instance }: { instance: Schemas["InstanceResponse"]
 function JoinElsewhere({ self }: { self: Schemas["InstanceResponse"] }) {
   const [open, setOpen] = useState(false);
   return (
-    <div>
-      <h2 className="font-wide mb-1 font-semibold">Join another instance instead</h2>
-      <p className="mb-4 text-sm text-muted-foreground">
-        If you already run Skjold elsewhere, this instance can copy that one. Its own lists, rules, local DNS, settings,
-        password and API keys are replaced. The query history stays.
-      </p>
+    <Panel
+      title="Join another instance instead"
+      description="If you already run Skjold elsewhere, this instance can copy that one. Its own lists, rules, local DNS, settings, password and API keys are replaced. The query history stays."
+    >
       {open ? (
         <div className="max-w-sm">
           <JoinForm
@@ -286,7 +282,7 @@ function JoinElsewhere({ self }: { self: Schemas["InstanceResponse"] }) {
           Join another instance
         </Button>
       )}
-    </div>
+    </Panel>
   );
 }
 
@@ -310,72 +306,71 @@ function ReplicaStatus({ instance }: { instance: Schemas["InstanceResponse"] }) 
   );
 
   return (
-    <div className="space-y-4">
-      <h2 className="font-wide font-semibold">
-        Copying from {sync.primaryName ? <span>{sync.primaryName}</span> : "the primary"}
-      </h2>
-      {sync.removed ? (
-        <Alert variant="destructive">
-          <AlertTitle>Removed from the group</AlertTitle>
-          <AlertDescription>
-            The primary no longer accepts this instance. DNS keeps working with the last copied settings. Leave the
-            group to manage this instance on its own, or leave and then join again with a new code.
-          </AlertDescription>
-        </Alert>
-      ) : sync.connected ? (
-        <p>
-          Connected. Changes, wherever you make them, reach this instance within a second.
-          {sync.lastChange && <> Last change {formatRelative(sync.lastChange)}.</>}
-          <ClockWarning offsetMs={sync.clockOffsetMs} />
+    <Panel title={`Copying from ${sync.primaryName ?? "the primary"}`}>
+      <div className="space-y-4">
+        {sync.removed ? (
+          <Alert variant="destructive">
+            <AlertTitle>Removed from the group</AlertTitle>
+            <AlertDescription>
+              The primary no longer accepts this instance. DNS keeps working with the last copied settings. Leave the
+              group to manage this instance on its own, or leave and then join again with a new code.
+            </AlertDescription>
+          </Alert>
+        ) : sync.connected ? (
+          <p>
+            Connected. Changes, wherever you make them, reach this instance within a second.
+            {sync.lastChange && <> Last change {formatRelative(sync.lastChange)}.</>}
+            <ClockWarning offsetMs={sync.clockOffsetMs} />
+          </p>
+        ) : sync.lastError ? (
+          <Alert variant="destructive">
+            <AlertTitle>Can't reach the primary</AlertTitle>
+            <AlertDescription>
+              {sync.lastError}. DNS keeps working with the last copied settings
+              {sync.lastSuccess ? `, from ${formatRelative(sync.lastSuccess)}` : ""}. Changes can't be saved until it's
+              back.
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <p>Connecting to the primary…</p>
+        )}
+        <p className="text-sm text-muted-foreground">
+          You can make changes on any instance; they are saved on the primary:{" "}
+          {instance.primaryUrl ? (
+            <a href={instance.primaryUrl} className="text-foreground hover:underline">
+              {instance.primaryUrl.replace(/^http:\/\//, "")}
+            </a>
+          ) : null}
         </p>
-      ) : sync.lastError ? (
-        <Alert variant="destructive">
-          <AlertTitle>Can't reach the primary</AlertTitle>
-          <AlertDescription>
-            {sync.lastError}. DNS keeps working with the last copied settings
-            {sync.lastSuccess ? `, from ${formatRelative(sync.lastSuccess)}` : ""}. Changes can't be saved until it's
-            back.
-          </AlertDescription>
-        </Alert>
-      ) : (
-        <p>Connecting to the primary…</p>
-      )}
-      <p className="text-sm text-muted-foreground">
-        You can make changes on any instance; they are saved on the primary:{" "}
-        {instance.primaryUrl ? (
-          <a href={instance.primaryUrl} className="text-foreground hover:underline">
-            {instance.primaryUrl.replace(/^http:\/\//, "")}
-          </a>
-        ) : null}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={() => syncNow.mutate(undefined)} disabled={syncNow.isPending}>
-          Sync now
-        </Button>
-        <ConfirmButton
-          variant="outline"
-          title="Make this instance the primary?"
-          description={
-            sync.connected
-              ? `${primaryName} hands over and becomes a replica. The other instances follow this one within seconds, and changes are saved here from then on.`
-              : `${primaryName} can't be reached, so this instance takes over with the settings it has. The other instances follow within seconds. When ${primaryName} comes back, it asks before rejoining.`
-          }
-          confirmLabel="Make primary"
-          onConfirm={() => promote.mutate(undefined)}
-        >
-          Make this the primary
-        </ConfirmButton>
-        <ConfirmButton
-          variant="outline"
-          title="Leave the group?"
-          description="This instance keeps the lists, rules, settings and password it copied last, and you manage it on its own from then on. The primary is told to drop it."
-          confirmLabel="Leave the group"
-          onConfirm={() => leave.mutate(undefined)}
-        >
-          Leave the group
-        </ConfirmButton>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => syncNow.mutate(undefined)} disabled={syncNow.isPending}>
+            Sync now
+          </Button>
+          <ConfirmButton
+            variant="outline"
+            title="Make this instance the primary?"
+            description={
+              sync.connected
+                ? `${primaryName} hands over and becomes a replica. The other instances follow this one within seconds, and changes are saved here from then on.`
+                : `${primaryName} can't be reached, so this instance takes over with the settings it has. The other instances follow within seconds. When ${primaryName} comes back, it asks before rejoining.`
+            }
+            confirmLabel="Make primary"
+            onConfirm={() => promote.mutate(undefined)}
+          >
+            Make this the primary
+          </ConfirmButton>
+          <ConfirmButton
+            variant="outline"
+            title="Leave the group?"
+            description="This instance keeps the lists, rules, settings and password it copied last, and you manage it on its own from then on. The primary is told to drop it."
+            confirmLabel="Leave the group"
+            onConfirm={() => leave.mutate(undefined)}
+          >
+            Leave the group
+          </ConfirmButton>
+        </div>
       </div>
-    </div>
+    </Panel>
   );
 }
 

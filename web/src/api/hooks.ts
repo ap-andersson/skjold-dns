@@ -59,8 +59,9 @@ export function useTimeline(hours: number) {
   });
 }
 
-export function useTop(kind: Schemas["TopKind"], hours: number, limit = 10) {
+export function useTop(kind: Schemas["TopKind"], hours: number, enabled = true, limit = 10) {
   return useQuery({
+    enabled,
     queryKey: keys.stats(`top-${kind}-${limit}`, hours),
     queryFn: () => call(api.GET("/api/stats/top", { params: { query: { kind, hours, limit } } })),
     refetchInterval: REFRESH_MS,

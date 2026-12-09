@@ -1,3 +1,4 @@
+import { Panel } from "@/components/Panel";
 import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -21,8 +22,7 @@ export function RankedList({
   const bar = tone === "blocked" ? "bg-blocked" : tone === "allowed" ? "bg-allowed" : "bg-chart-3";
 
   return (
-    <section>
-      <h2 className="font-wide mb-3 text-sm font-semibold">{title}</h2>
+    <Panel title={title}>
       {items && items.length === 0 && <p className="text-sm text-muted-foreground">{empty}</p>}
       <ol className="space-y-2.5">
         {items?.map((item) => (
@@ -32,7 +32,11 @@ export function RankedList({
                 {item.name}
               </span>
               <span className="flex shrink-0 items-center gap-2 text-muted-foreground">
-                {action && <span className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">{action(item)}</span>}
+                {action && (
+                  <span className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                    {action(item)}
+                  </span>
+                )}
                 {formatNumber(item.count)}
               </span>
             </div>
@@ -42,6 +46,6 @@ export function RankedList({
           </li>
         ))}
       </ol>
-    </section>
+    </Panel>
   );
 }

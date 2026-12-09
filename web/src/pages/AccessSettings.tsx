@@ -5,6 +5,7 @@ import { api, call, type Schemas } from "@/api/client";
 import { useAction, useApiKeys } from "@/api/hooks";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Field } from "@/components/Field";
+import { Panel, PanelTable } from "@/components/Panel";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -29,7 +30,7 @@ const ACCESS_LABEL: Record<Schemas["ApiKeyAccess"], string> = {
 /** Password and API keys. They belong to the group: a change made here reaches every instance. */
 export function AccessSettings() {
   return (
-    <div className="max-w-2xl space-y-12">
+    <div className="divide-y">
       <ChangePassword />
       <ApiKeys />
     </div>
@@ -51,15 +52,13 @@ function ChangePassword() {
   const ready = current.length > 0 && next.length >= 8;
 
   return (
-    <section className="space-y-5">
-      <div>
-        <h2 className="font-wide font-semibold">Admin password</h2>
-        <p className="text-sm text-muted-foreground">
-          Changing it logs out every other browser. This one stays logged in.
-        </p>
-      </div>
+    <Panel
+      bare
+      title="Admin password"
+      description="Changing it logs out every other browser. This one stays logged in."
+    >
       <form
-        className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
+        className="grid max-w-3xl gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
         onSubmit={(e) => {
           e.preventDefault();
           if (!ready) return;
@@ -94,9 +93,9 @@ function ChangePassword() {
         </Button>
       </form>
       {next.length > 0 && next.length < 8 && (
-        <p className="text-sm text-muted-foreground">The new password needs at least 8 characters.</p>
+        <p className="mt-3 text-sm text-muted-foreground">The new password needs at least 8 characters.</p>
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -108,18 +107,19 @@ function ApiKeys() {
   const create = useAction((body: Schemas["ApiKeyInput"]) => call(api.POST("/api/auth/keys", { body })));
 
   return (
-    <section className="space-y-5">
-      <div>
-        <h2 className="font-wide font-semibold">API keys</h2>
-        <p className="text-sm text-muted-foreground">
+    <Panel
+      bare
+      title="API keys"
+      description={
+        <>
           For scripts, dashboards and home automation. Send a key as{" "}
           <code className="text-foreground">Authorization: Bearer …</code>. Read-only keys can see stats, the query log
           and settings; full access can also change things. Keys can't change the password or manage keys.
-        </p>
-      </div>
-
+        </>
+      }
+    >
       <form
-        className="grid gap-4 sm:grid-cols-[1fr_11rem_auto] sm:items-end"
+        className="mb-5 grid max-w-3xl gap-4 sm:grid-cols-[1fr_11rem_auto] sm:items-end"
         onSubmit={(e) => {
           e.preventDefault();
           if (!name.trim()) return;
@@ -160,7 +160,7 @@ function ApiKeys() {
         </Button>
       </form>
 
-      <div className="rounded-md border bg-card">
+      <PanelTable>
         <Table>
           <TableHeader>
             <TableRow>
@@ -184,10 +184,10 @@ function ApiKeys() {
             )}
           </TableBody>
         </Table>
-      </div>
+      </PanelTable>
 
       <NewKeyDialog created={created} onClose={() => setCreated(null)} />
-    </section>
+    </Panel>
   );
 }
 

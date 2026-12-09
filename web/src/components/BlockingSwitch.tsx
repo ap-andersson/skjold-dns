@@ -14,6 +14,7 @@ import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const PAUSES = [
+  { label: "1 minute", seconds: 60 },
   { label: "5 minutes", seconds: 5 * 60 },
   { label: "30 minutes", seconds: 30 * 60 },
   { label: "1 hour", seconds: 60 * 60 },

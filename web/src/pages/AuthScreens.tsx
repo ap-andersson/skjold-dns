@@ -25,7 +25,7 @@ export function SetupScreen({ instanceName }: { instanceName: string }) {
 
   return (
     <Centered>
-      <h1 className="font-display text-3xl leading-tight">Set up Skjold</h1>
+      <h1 className="font-display text-3xl leading-tight">Set up SkjoldDNS</h1>
       <p className="mt-2 text-muted-foreground">
         DNS is already running. Is this your first Skjold, or do you have one already?
       </p>
@@ -151,7 +151,7 @@ export function LoginScreen({ instanceName }: { instanceName: string }) {
 
   return (
     <Centered>
-      <h1 className="font-display text-3xl leading-tight">Skjold on {instanceName}</h1>
+      <h1 className="font-display text-3xl leading-tight">SkjoldDNS on {instanceName}</h1>
       <form
         className="mt-8 space-y-5"
         onSubmit={async (e) => {
