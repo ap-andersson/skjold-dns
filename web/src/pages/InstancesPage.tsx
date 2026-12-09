@@ -35,28 +35,26 @@ export function InstancesPage() {
         description="Run Skjold on two or more machines so DNS keeps working when one is down. One instance is the primary; the others copy its lists, rules, settings and password. You can make changes on any of them."
       />
 
-      <div className="grid items-start gap-5 lg:grid-cols-[1fr_1fr]">
+      <div className="space-y-5">
         <Panel title="This instance">
           {/* Re-mount when the saved values change, so the form shows them. */}
           <InstanceForm key={JSON.stringify(toInput(self))} instance={self} />
         </Panel>
 
-        <div className="space-y-5">
-          {self.role === "Replica" ? (
-            <ReplicaStatus instance={self} />
-          ) : (
-            <>
-              {self.superseded ? (
-                <Superseded instance={self} />
-              ) : (
-                <>
-                  <Members self={self} members={data.members} />
-                  {data.members.length === 0 && <JoinElsewhere self={self} />}
-                </>
-              )}
-            </>
-          )}
-        </div>
+        {self.role === "Replica" ? (
+          <ReplicaStatus instance={self} />
+        ) : (
+          <>
+            {self.superseded ? (
+              <Superseded instance={self} />
+            ) : (
+              <>
+                <Members self={self} members={data.members} />
+                {data.members.length === 0 && <JoinElsewhere self={self} />}
+              </>
+            )}
+          </>
+        )}
       </div>
     </>
   );
@@ -126,11 +124,11 @@ function Members({ self, members }: { self: Schemas["InstanceResponse"]; members
                 </TableCell>
                 <TableCell>
                   {!member.connected ? (
-                    <span className="text-muted-foreground">Offline</span>
+                    <Status tone="off">Offline</Status>
                   ) : member.appliedVersion === self.configVersion ? (
-                    <span className="text-allowed">Connected, up to date</span>
+                    <Status tone="on">Connected, up to date</Status>
                   ) : (
-                    <span className="text-muted-foreground">Connected, catching up</span>
+                    <Status tone="on">Connected, catching up</Status>
                   )}
                   <ClockWarning offsetMs={member.clockOffsetMs} />
                 </TableCell>
@@ -298,7 +296,12 @@ function ReplicaStatus({ instance }: { instance: Schemas["InstanceResponse"] }) 
   );
   const primaryName = sync.primaryName ?? "The primary";
   const promote = useAction(
-    () => call(api.POST("/api/instance/promote", { body: { ownAddress: window.location.origin } })),
+    () =>
+      call(
+        api.POST("/api/instance/promote", {
+          body: { ownAddress: window.location.origin },
+        }),
+      ),
     (result) =>
       result.handedOver
         ? `This instance is now the primary. ${result.oldPrimaryName ?? "The old primary"} is a replica now.`
@@ -318,7 +321,9 @@ function ReplicaStatus({ instance }: { instance: Schemas["InstanceResponse"] }) 
           </Alert>
         ) : sync.connected ? (
           <p>
-            Connected. Changes, wherever you make them, reach this instance within a second.
+            <Status tone="on">Connected</Status>
+            <br />
+            Changes, wherever you make them, reach this instance within a second.
             {sync.lastChange && <> Last change {formatRelative(sync.lastChange)}.</>}
             <ClockWarning offsetMs={sync.clockOffsetMs} />
           </p>
@@ -392,22 +397,22 @@ function InstanceForm({ instance }: { instance: Schemas["InstanceResponse"] }) {
         save.mutate({ ...form, publicUrl: form.publicUrl?.trim() || null });
       }}
     >
-      <Field id="name" label="Name" hint="Shown in the header and on the other instances.">
-        <Input id="name" required value={form.name} onChange={(e) => set("name", e.target.value)} />
-      </Field>
-      <Field
-        id="publicUrl"
-        label="This instance's address"
-        hint="Lets the other instances link here. Filled in when instances join."
-      >
-        <Input
+      <div className="grid items-start gap-5 md:grid-cols-[1fr_1.5fr_auto]">
+        <Field id="name" label="Name" hint="Shown in the header and on the other instances.">
+          <Input id="name" required value={form.name} onChange={(e) => set("name", e.target.value)} />
+        </Field>
+        <Field
           id="publicUrl"
-          type="url"
-          value={form.publicUrl ?? ""}
-          onChange={(e) => set("publicUrl", e.target.value)}
-        />
-      </Field>
-      <div className="grid gap-5 sm:grid-cols-2">
+          label="This instance's address"
+          hint="Lets the other instances link here. Filled in when instances join."
+        >
+          <Input
+            id="publicUrl"
+            type="url"
+            value={form.publicUrl ?? ""}
+            onChange={(e) => set("publicUrl", e.target.value)}
+          />
+        </Field>
         <Field id="retention" label="Keep query history (days)">
           <Input
             id="retention"
@@ -432,6 +437,21 @@ function toInput(instance: Schemas["InstanceResponse"]): Schemas["InstanceInput"
     publicUrl: instance.publicUrl ?? null,
     queryLogRetentionDays: instance.queryLogRetentionDays,
   };
+}
+
+/** A connection state: a green dot and text when connected, a grey dot when not. */
+function Status({ tone, children }: { tone: "on" | "off"; children: React.ReactNode }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-2 font-medium ${tone === "on" ? "text-online" : "text-muted-foreground"}`}
+    >
+      <span
+        aria-hidden
+        className={`size-2 rounded-full ${tone === "on" ? "bg-online shadow-[0_0_0_3px] shadow-online/20" : "bg-muted-foreground/50"}`}
+      />
+      {children}
+    </span>
+  );
 }
 
 /** Pauses ("block for 10 minutes") end at a clock time, so clocks that disagree make instances resume at different moments. */
