@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { useQueryTypes, useSettings, useStatus, useSummary, useTimeline, useTop, useUpstreamStats } from "@/api/hooks";
+import { PageHeader } from "@/components/Layout";
 import { Panel } from "@/components/Panel";
 import { RankedList } from "@/components/RankedList";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
@@ -9,9 +10,9 @@ import { formatNumber, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const RANGES = [
-  { hours: 1, label: "Last hour", phrase: "in the last hour" },
-  { hours: 24, label: "24 hours", phrase: "in the last 24 hours" },
-  { hours: 24 * 7, label: "7 days", phrase: "in the last 7 days" },
+  { hours: 1, label: "Last hour" },
+  { hours: 24, label: "24 hours" },
+  { hours: 24 * 7, label: "7 days" },
 ];
 
 const chartConfig = {
@@ -43,6 +44,9 @@ export function OverviewPage() {
   const types = useQueryTypes(hours);
   const upstreams = useUpstreamStats(hours);
 
+  const answered = summary ? summary.cachedQueries + summary.forwardedQueries : 0;
+  const cachePercent = summary && answered > 0 ? Math.round((1000 * summary.cachedQueries) / answered) / 10 : 0;
+
   const tickFormat = (iso: string) => {
     const d = new Date(iso);
     return hours > 24
@@ -53,36 +57,7 @@ export function OverviewPage() {
   return (
     <div className="space-y-5">
       <section>
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-3xl">
-            {summary ? (
-              <h1 className="font-display text-3xl leading-tight text-balance sm:text-5xl">
-                <span className="text-blocked">{formatNumber(summary.blockedQueries)}</span> of{" "}
-                {formatNumber(summary.totalQueries)} queries stopped {range.phrase}.
-              </h1>
-            ) : (
-              <Skeleton className="h-24 w-full max-w-2xl" />
-            )}
-            {summary && status && (
-              <p className="mt-3 max-w-2xl text-muted-foreground">
-                That is {formatPercent(summary.blockedPercent)} of everything asked
-                {showClients &&
-                  summary.uniqueClients > 0 &&
-                  ` by ${formatNumber(summary.uniqueClients)} ${summary.uniqueClients === 1 ? "device" : "devices"}`}
-                . Skjold is guarding with {formatNumber(status.filter.blockedDomains)} domains from{" "}
-                {status.filter.enabledLists} {status.filter.enabledLists === 1 ? "list" : "lists"}
-                {status.filter.enabledRules > 0 && ` and ${status.filter.enabledRules} of your own rules`}
-                {summary.averageUpstreamMs > 0 &&
-                  `, and upstream answers take ${summary.averageUpstreamMs} ms on average`}
-                .
-                {summary.cachedQueries > 0 &&
-                  ` ${formatPercent(
-                    Math.round((1000 * summary.cachedQueries) / (summary.cachedQueries + summary.forwardedQueries)) /
-                      10,
-                  )} of the answers came straight from Skjold's cache.`}
-              </p>
-            )}
-          </div>
+        <PageHeader title="Overview">
           <div role="group" aria-label="Time range" className="flex rounded-md border bg-card p-0.5">
             {RANGES.map((r) => (
               <button
@@ -101,6 +76,44 @@ export function OverviewPage() {
               </button>
             ))}
           </div>
+        </PageHeader>
+
+        <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 lg:gap-5">
+          <Stat
+            label="Queries"
+            value={summary && formatNumber(summary.totalQueries)}
+            detail={
+              showClients && summary && summary.uniqueClients > 0
+                ? `from ${formatNumber(summary.uniqueClients)} ${summary.uniqueClients === 1 ? "device" : "devices"}`
+                : range.label.toLowerCase()
+            }
+          />
+          <Stat
+            label="Stopped"
+            tone="blocked"
+            value={summary && formatNumber(summary.blockedQueries)}
+            detail={summary && `${formatPercent(summary.blockedPercent)} of all queries`}
+          />
+          <Stat
+            label="Domains on block lists"
+            value={status && formatNumber(status.filter.blockedDomains)}
+            detail={
+              status &&
+              `${status.filter.enabledLists} ${status.filter.enabledLists === 1 ? "list" : "lists"}, ${status.filter.enabledRules} ${status.filter.enabledRules === 1 ? "rule" : "rules"}`
+            }
+          />
+          <Stat
+            label="Answered from cache"
+            value={summary && (answered > 0 ? formatPercent(cachePercent) : "–")}
+            detail={summary && `${formatNumber(summary.cachedQueries)} answers`}
+          />
+          <Stat
+            label="Upstream response"
+            className="col-span-2 sm:col-span-1"
+            value={summary && (summary.averageUpstreamMs > 0 ? summary.averageUpstreamMs : "–")}
+            unit={summary && summary.averageUpstreamMs > 0 ? "ms" : undefined}
+            detail="on average"
+          />
         </div>
 
         <Panel
@@ -163,6 +176,38 @@ export function OverviewPage() {
           empty="No queries yet."
         />
       </div>
+    </div>
+  );
+}
+
+/** One number in the row at the top: a label, the value, and a short line under it. */
+function Stat({
+  label,
+  value,
+  unit,
+  detail,
+  tone,
+  className,
+}: {
+  label: string;
+  value: React.ReactNode;
+  unit?: string;
+  detail?: React.ReactNode;
+  tone?: "blocked";
+  className?: string;
+}) {
+  return (
+    <div className={cn("rounded-md border bg-card px-4 py-3.5", className)}>
+      <div className="text-sm text-muted-foreground">{label}</div>
+      {value === undefined ? (
+        <Skeleton className="my-1.5 h-7 w-20" />
+      ) : (
+        <div className={cn("mt-1 font-display text-3xl tabular-nums", tone === "blocked" && "text-blocked")}>
+          {value}
+          {unit && <span className="ml-1 text-base font-medium text-muted-foreground">{unit}</span>}
+        </div>
+      )}
+      {detail && <div className="mt-1 truncate text-sm text-muted-foreground">{detail}</div>}
     </div>
   );
 }
