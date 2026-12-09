@@ -118,6 +118,8 @@
     @apply bg-background text-foreground antialiased;
   }
   html {
+    /* Everything is sized in rem, so this scales the whole UI (like 110% browser zoom). */
+    font-size: 110%;
     @apply font-sans;
     font-variant-numeric: tabular-nums;
   }

@@ -26,10 +26,10 @@ export function Layout() {
   return (
     <div className="min-h-dvh">
       <header className="border-b bg-card">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
-          <NavLink to="/" className="flex items-center gap-2.5 rounded-sm">
-            <Shield className="size-9" />
-            <span className="font-display text-2xl">SkjoldDNS</span>
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-6 pb-4 sm:px-6">
+          <NavLink to="/" className="flex items-center gap-3 rounded-sm">
+            <Shield className="size-11" />
+            <span className="font-display text-3xl">SkjoldDNS</span>
           </NavLink>
           {status && (
             <span className="text-sm text-muted-foreground" title={`Instance ${status.instance.id}`}>
@@ -41,7 +41,7 @@ export function Layout() {
             <BlockingSwitch />
             <LogOutButton />
           </div>
-          <nav className="-mb-3 flex w-full gap-1 overflow-x-auto [scrollbar-width:none]" aria-label="Main">
+          <nav className="mt-3 -mb-4 flex w-full gap-1 overflow-x-auto [scrollbar-width:none]" aria-label="Main">
             {NAV.map((item) => (
               <NavLink
                 key={item.to}
