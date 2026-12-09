@@ -1,9 +1,12 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { useQueryTypes, useSettings, useStatus, useSummary, useTimeline, useTop, useUpstreamStats } from "@/api/hooks";
+import { useInstances, useOverview, useSettings, useStatus } from "@/api/hooks";
 import { PageHeader } from "@/components/Layout";
 import { Panel } from "@/components/Panel";
 import { RankedList } from "@/components/RankedList";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatNumber, formatPercent } from "@/lib/format";
@@ -31,18 +34,30 @@ export function OverviewPage() {
   const [hours, setHours] = useState(24);
   const range = RANGES.find((r) => r.hours === hours)!;
   const { data: status } = useStatus();
-  const { data: summary } = useSummary(hours);
-  const { data: timeline } = useTimeline(hours);
+  // Which instance's numbers: this one (the default), another one, or all added up. Kept in the URL.
+  const [params, setParams] = useSearchParams();
+  const { data: instances } = useInstances();
+  const others = instances?.members ?? [];
+  const requested = params.get("instance") ?? "self";
+  const instance = requested === "all" || others.some((m) => m.instanceId === requested) ? requested : "self";
+  const setInstance = (value: string) =>
+    setParams(
+      (p) => {
+        if (value === "self") p.delete("instance");
+        else p.set("instance", value);
+        return p;
+      },
+      { replace: true },
+    );
+  const { data: overview } = useOverview(hours, instance);
+  const summary = overview?.summary;
+  const timeline = overview?.timeline;
+  const missing = overview?.sources.filter((s) => !s.included) ?? [];
   // Lists the privacy setting keeps empty aren't shown (Settings → Privacy).
   const { data: settings } = useSettings();
   const privacy = settings?.queryLogPrivacy ?? "Everything";
   const showDomains = privacy === "Everything";
   const showClients = privacy !== "HideDomainsAndClients";
-  const topBlocked = useTop("BlockedDomains", hours, showDomains);
-  const topAllowed = useTop("Domains", hours, showDomains);
-  const topClients = useTop("Clients", hours, showClients);
-  const types = useQueryTypes(hours);
-  const upstreams = useUpstreamStats(hours);
 
   const answered = summary ? summary.cachedQueries + summary.forwardedQueries : 0;
   const cachePercent = summary && answered > 0 ? Math.round((1000 * summary.cachedQueries) / answered) / 10 : 0;
@@ -58,6 +73,22 @@ export function OverviewPage() {
     <div className="space-y-5">
       <section>
         <PageHeader title="Overview">
+          {others.length > 0 && (
+            <Select value={instance} onValueChange={setInstance}>
+              <SelectTrigger aria-label="Instance" className="min-w-44 bg-card">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="self">{instances?.self.name ?? "This instance"} (this one)</SelectItem>
+                {others.map((m) => (
+                  <SelectItem key={m.instanceId} value={m.instanceId}>
+                    {m.name}
+                  </SelectItem>
+                ))}
+                <SelectItem value="all">All instances</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
           <div role="group" aria-label="Time range" className="flex rounded-md border bg-card p-0.5">
             {RANGES.map((r) => (
               <button
@@ -77,6 +108,18 @@ export function OverviewPage() {
             ))}
           </div>
         </PageHeader>
+
+        {missing.length > 0 && (
+          <Alert className="mb-5">
+            <AlertDescription>
+              {missing.map((s) => (
+                <span key={s.id} className="block">
+                  <span className="font-medium text-foreground">{s.name}</span> isn't included: {s.error}.
+                </span>
+              ))}
+            </AlertDescription>
+          </Alert>
+        )}
 
         <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 lg:gap-5">
           <Stat
@@ -153,23 +196,23 @@ export function OverviewPage() {
       <div className="grid gap-5 md:grid-cols-3">
         {showDomains && (
           <>
-            <RankedList title="Most stopped" tone="blocked" items={topBlocked.data} empty="Nothing stopped yet." />
-            <RankedList title="Most asked for" items={topAllowed.data} empty="No queries yet." />
+            <RankedList title="Most stopped" tone="blocked" items={overview?.topBlocked} empty="Nothing stopped yet." />
+            <RankedList title="Most asked for" items={overview?.topDomains} empty="No queries yet." />
           </>
         )}
         {showClients && (
           <RankedList
             title="Busiest devices"
             tone="neutral"
-            items={topClients.data}
+            items={overview?.topClients}
             empty="No devices have asked anything yet."
           />
         )}
-        <RankedList title="Record types" tone="neutral" items={types.data} empty="No queries yet." />
+        <RankedList title="Record types" tone="neutral" items={overview?.queryTypes} empty="No queries yet." />
         <RankedList
           title="Answered by"
           tone="neutral"
-          items={upstreams.data?.map((u) => ({
+          items={overview?.upstreams.map((u) => ({
             ...u,
             name: UPSTREAM_NAMES[u.name] ?? u.name,
           }))}

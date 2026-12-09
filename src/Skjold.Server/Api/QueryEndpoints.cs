@@ -58,6 +58,35 @@ public static class QueryEndpoints
 
         var stats = app.MapGroup("/api/stats").WithTags("Stats");
 
+        stats.MapGet("/overview", async (
+                string? instance, int? hours, DateTimeOffset? from, DateTimeOffset? to, int? bucketSeconds, int? limit, bool? clientNames,
+                GroupStats group, TimeProvider time, CancellationToken ct) =>
+            {
+                // Another instance asking for its part passes the exact window, so the buckets line up.
+                var window = from is { } f && to is { } t && f < t ? (From: f, To: t) : ApiExtensions.Window(time, hours);
+                var bucket = bucketSeconds is > 0
+                    ? TimeSpan.FromSeconds(bucketSeconds.Value)
+                    : (window.To - window.From) switch
+                    {
+                        var span when span <= TimeSpan.FromHours(1) => TimeSpan.FromMinutes(1),
+                        var span when span <= TimeSpan.FromHours(24) => TimeSpan.FromMinutes(10),
+                        _ => TimeSpan.FromMinutes(60),
+                    };
+                if ((window.To - window.From) / bucket > 1000)
+                    bucket = (window.To - window.From) / 1000;
+                var top = Math.Clamp(limit ?? 10, 1, GroupStats.MergeTopLimit);
+
+                if (instance is null or "self" || (Guid.TryParse(instance, out var self) && self == group.SelfId))
+                    return Results.Ok(await group.LocalAsync(window.From, window.To, bucket, top, clientNames == true, ct));
+                if (instance == "all")
+                    return Results.Ok(await group.AllAsync(window.From, window.To, bucket, top, ct));
+                if (Guid.TryParse(instance, out var id) && group.IsMember(id))
+                    return Results.Ok(await group.MemberAsync(id, window.From, window.To, bucket, top, ct));
+                return ApiExtensions.ValidationError("instance", "Use self, all, or the id of an instance in the group");
+            })
+            .Produces<OverviewStats>().ProducesValidationProblem()
+            .WithSummary("Everything the overview shows, for this instance (default), another one by id, or all of them added up");
+
         stats.MapGet("/summary", (int? hours, QueryLogStore store, TimeProvider time, CancellationToken ct) =>
         {
             var (from, to) = ApiExtensions.Window(time, hours);

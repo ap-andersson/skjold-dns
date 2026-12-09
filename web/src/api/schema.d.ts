@@ -1353,6 +1353,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stats/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everything the overview shows, for this instance (default), another one by id, or all of them added up */
+        get: {
+            parameters: {
+                query?: {
+                    instance?: string;
+                    hours?: number;
+                    from?: string;
+                    to?: string;
+                    bucketSeconds?: number;
+                    limit?: number;
+                    clientNames?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OverviewStats"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stats/summary": {
         parameters: {
             query?: never;
@@ -2451,6 +2504,24 @@ export interface components {
             lastSeen: null | string;
             /** Format: double */
             clockOffsetMs: null | number;
+        };
+        OverviewSource: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            included: boolean;
+            error: null | string;
+        };
+        OverviewStats: {
+            summary: components["schemas"]["StatsSummary"];
+            timeline: components["schemas"]["TimelineBucket"][];
+            topDomains: components["schemas"]["TopItem"][];
+            topBlocked: components["schemas"]["TopItem"][];
+            topClients: components["schemas"]["TopItem"][];
+            queryTypes: components["schemas"]["CountByName"][];
+            upstreams: components["schemas"]["CountByName"][];
+            sources: components["schemas"]["OverviewSource"][];
+            clientNames: null | string[];
         };
         PrimaryInfo: {
             /** Format: uuid */

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { api, call, describePropagation, takePropagation, type Schemas } from "./client";
+import { api, call, describePropagation, takePropagation } from "./client";
 
 const REFRESH_MS = 10_000;
 
@@ -42,45 +42,16 @@ export function useStatus() {
 
 /** Replicas copy their config from the primary, so editing is disabled there. */
 
-export function useSummary(hours: number) {
+/**
+ * Everything the overview shows. instance is "self", "all", or another instance's id:
+ * the instance serving the page asks the others and adds their numbers up.
+ */
+export function useOverview(hours: number, instance: string) {
   return useQuery({
-    queryKey: keys.stats("summary", hours),
-    queryFn: () => call(api.GET("/api/stats/summary", { params: { query: { hours } } })),
+    queryKey: [...keys.stats("overview", hours), instance] as const,
+    queryFn: () => call(api.GET("/api/stats/overview", { params: { query: { hours, instance } } })),
     refetchInterval: REFRESH_MS,
-  });
-}
-
-export function useTimeline(hours: number) {
-  const bucketMinutes = hours <= 1 ? 1 : hours <= 24 ? 10 : 60;
-  return useQuery({
-    queryKey: keys.stats("timeline", hours),
-    queryFn: () => call(api.GET("/api/stats/timeline", { params: { query: { hours, bucketMinutes } } })),
-    refetchInterval: REFRESH_MS,
-  });
-}
-
-export function useTop(kind: Schemas["TopKind"], hours: number, enabled = true, limit = 10) {
-  return useQuery({
-    enabled,
-    queryKey: keys.stats(`top-${kind}-${limit}`, hours),
-    queryFn: () => call(api.GET("/api/stats/top", { params: { query: { kind, hours, limit } } })),
-    refetchInterval: REFRESH_MS,
-  });
-}
-
-export function useQueryTypes(hours: number) {
-  return useQuery({
-    queryKey: keys.stats("types", hours),
-    queryFn: () => call(api.GET("/api/stats/query-types", { params: { query: { hours } } })),
-    refetchInterval: REFRESH_MS,
-  });
-}
-
-export function useUpstreamStats(hours: number) {
-  return useQuery({
-    queryKey: keys.stats("upstreams", hours),
-    queryFn: () => call(api.GET("/api/stats/upstreams", { params: { query: { hours } } })),
-    refetchInterval: REFRESH_MS,
+    placeholderData: (previous) => previous,
   });
 }
 

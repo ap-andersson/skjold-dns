@@ -175,6 +175,16 @@ public sealed class QueryLogStore(Database database, ConfigStore config)
         return rows.Select(r => new TopItem(r.Name, r.Count)).ToList();
     }
 
+    /// <summary>The distinct clients in the window, so stats from several instances can count shared devices once.</summary>
+    public async Task<IReadOnlyList<string>> ClientNamesAsync(DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken cancellationToken)
+    {
+        await using var connection = await database.OpenLogAsync(cancellationToken);
+        var rows = await connection.QueryAsync<string>(new CommandDefinition(
+            "SELECT DISTINCT client FROM queries WHERE ts >= @from AND ts < @to AND client <> '' LIMIT @limit",
+            new { from = from.ToUnixTimeMilliseconds(), to = to.ToUnixTimeMilliseconds(), limit }, cancellationToken: cancellationToken));
+        return rows.ToList();
+    }
+
     public async Task<IReadOnlyList<CountByName>> QueryTypesAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken)
     {
         await using var connection = await database.OpenLogAsync(cancellationToken);
