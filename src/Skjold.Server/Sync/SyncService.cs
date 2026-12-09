@@ -1,3 +1,4 @@
+using Skjold.Server.Services;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -35,7 +36,7 @@ public sealed class JoinException(string message, int statusCode) : Exception(me
 /// replica's side of joining and leaving, and polls when asked ("Sync now"). Does nothing on a primary.
 /// </summary>
 public sealed class SyncService(
-    ConfigStore config, AuthStore auth, MemberStore members, IHttpClientFactory httpClientFactory, TimeProvider time,
+    ConfigStore config, AuthStore auth, MemberStore members, QueryLogCleaner cleaner, IHttpClientFactory httpClientFactory, TimeProvider time,
     IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> jsonOptions, ILogger<SyncService> logger)
     : BackgroundService
 {
@@ -368,6 +369,8 @@ public sealed class SyncService(
                 if (joined?.Snapshot.Auth is null)
                     throw new JoinException($"{primaryUrl} didn't answer like a SkjoldDNS primary.", StatusCodes.Status502BadGateway);
 
+                // The group's earlier log cleanups were asked for before this instance joined: not for its log.
+                await config.SetLogCleanupDoneAsync(joined.Snapshot.LogCleanups is [.., var last] ? last.Id : 0);
                 await ApplyAsync(joined.Snapshot);
                 _stream?.Cancel();
                 await config.BecomeReplicaAsync(
@@ -432,6 +435,8 @@ public sealed class SyncService(
         if (snapshot.Group is { } group)
             await members.ReplaceAllAsync(group.Members);
         await config.ApplySnapshotAsync(snapshot);
+        // A cleanup from the group runs before the change counts as applied here.
+        await cleaner.RunPendingAsync();
     }
 
     /// <summary>A request to the primary, authenticated with this instance's member credential.</summary>

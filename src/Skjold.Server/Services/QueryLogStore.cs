@@ -112,8 +112,8 @@ public sealed class QueryLogStore(Database database, ConfigStore config)
                    COALESCE(SUM(status IN (0, 1) AND upstream = 'cache'), 0) AS Cached,
                    COALESCE(SUM(status = 6), 0) AS Local,
                    COALESCE(SUM(status = 4), 0) AS Failed,
-                   COUNT(DISTINCT name) AS Domains,
-                   COUNT(DISTINCT client) AS Clients,
+                   COUNT(DISTINCT NULLIF(name, '')) AS Domains,
+                   COUNT(DISTINCT NULLIF(client, '')) AS Clients,
                    COALESCE(AVG(CASE WHEN {UpstreamAnswered} THEN duration_ms END), 0) AS AvgMs
             FROM queries WHERE ts >= @from AND ts < @to
             """,
@@ -167,7 +167,7 @@ public sealed class QueryLogStore(Database database, ConfigStore config)
         var rows = await connection.QueryAsync<CountRow>(new CommandDefinition(
             $"""
             SELECT {column} AS Name, COUNT(*) AS Count FROM queries
-            WHERE ts >= @from AND ts < @to AND {condition}
+            WHERE ts >= @from AND ts < @to AND {condition} AND {column} <> ''
             GROUP BY {column} ORDER BY Count DESC LIMIT @limit
             """,
             new { from = from.ToUnixTimeMilliseconds(), to = to.ToUnixTimeMilliseconds(), limit = Math.Clamp(limit, 1, 100) },
@@ -200,6 +200,8 @@ public sealed class QueryLogStore(Database database, ConfigStore config)
 
     public string? SourceName(FilterSource source, long id) => source switch
     {
+        // Left out of the log because it would name the domain (Settings → Privacy).
+        _ when id == 0 && QueryLogWriter.NamesDomain(source) => null,
         FilterSource.List => config.Adlists.FirstOrDefault(a => a.Id == id) is { } a ? a.Name ?? a.Url : $"list #{id} (removed)",
         FilterSource.Rule => config.Rules.FirstOrDefault(r => r.Id == id) is { } r ? r.Value : $"rule #{id} (removed)",
         FilterSource.LocalRecord => config.LocalRecords.FirstOrDefault(r => r.Id == id) is { } l ? $"local record {l.Name}" : $"local record #{id} (removed)",

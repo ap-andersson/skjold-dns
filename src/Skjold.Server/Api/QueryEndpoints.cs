@@ -46,6 +46,16 @@ public static class QueryEndpoints
             .WithTags("Query log")
             .WithSummary("Newest first. Page with ?before=<nextBefore>. status is a comma-separated list.");
 
+        app.MapPost("/api/querylog/cleanup", async (LogCleanupInput input, ConfigStore config, QueryLogCleaner cleaner, CancellationToken cancellationToken) =>
+            {
+                var cleanup = await config.AddLogCleanupAsync(input.Kind);
+                await cleaner.RunPendingAsync(cancellationToken);
+                return Results.Ok(cleanup);
+            })
+            .GroupWrite().Produces<LogCleanup>()
+            .WithTags("Query log")
+            .WithSummary("Clear the query log, or remove domains (and clients) from it, on every instance. Offline instances do it when they're back.");
+
         var stats = app.MapGroup("/api/stats").WithTags("Stats");
 
         stats.MapGet("/summary", (int? hours, QueryLogStore store, TimeProvider time, CancellationToken ct) =>

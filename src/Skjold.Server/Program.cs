@@ -50,6 +50,8 @@ AddHostedSingleton<FilterService>(builder.Services);
 AddHostedSingleton<AdlistUpdater>(builder.Services);
 AddHostedSingleton<QueryLogWriter>(builder.Services);
 builder.Services.AddSingleton<IQueryLogSink>(sp => sp.GetRequiredService<QueryLogWriter>());
+builder.Services.AddSingleton<QueryLogCleaner>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<QueryLogCleaner>());
 AddHostedSingleton<SyncService>(builder.Services);
 AddHostedSingleton<GroupKeeper>(builder.Services);
 AddHostedSingleton<DnsHostedService>(builder.Services);

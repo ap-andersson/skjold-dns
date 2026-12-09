@@ -29,7 +29,7 @@ const ACCESS_LABEL: Record<Schemas["ApiKeyAccess"], string> = {
 /** Password and API keys. They belong to the group: a change made here reaches every instance. */
 export function AccessSettings() {
   return (
-    <div className="mt-12 max-w-2xl space-y-12">
+    <div className="max-w-2xl space-y-12">
       <ChangePassword />
       <ApiKeys />
     </div>

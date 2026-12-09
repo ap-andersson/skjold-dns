@@ -136,9 +136,15 @@ function QueryRow({ item }: { item: Schemas["QueryLogItem"] }) {
   );
 
   let reason: string | null = null;
-  if (item.status === "BlockedCname") reason = `Alias of ${item.blockedCname}`;
+  if (item.status === "BlockedCname")
+    reason = item.blockedCname ? `Alias of ${item.blockedCname}` : "Behind a stopped alias";
   else if (blocked || item.status === "Allowed")
-    reason = item.blockSource === "Rule" ? `Your rule: ${item.blockSourceName}` : (item.blockSourceName ?? null);
+    reason =
+      item.blockSource === "Rule"
+        ? item.blockSourceName
+          ? `Your rule: ${item.blockSourceName}`
+          : "One of your rules"
+        : (item.blockSourceName ?? null);
   else if (item.status === "Local") reason = "Your local DNS";
   else if (item.upstream === "cache") reason = "Skjold's cache";
   else if (item.upstream) reason = item.upstream;
@@ -148,15 +154,15 @@ function QueryRow({ item }: { item: Schemas["QueryLogItem"] }) {
       <TableCell className="text-muted-foreground" title={item.timestamp}>
         {formatTime(item.timestamp)}
       </TableCell>
-      <TableCell className="hidden truncate sm:table-cell">{item.client}</TableCell>
+      <TableCell className="hidden truncate sm:table-cell">{item.client || <Hidden />}</TableCell>
       <TableCell className="max-w-80">
         <div className="truncate" title={item.name}>
-          {item.name || <span className="text-muted-foreground">(no name)</span>}
+          {item.name || <Hidden />}
         </div>
         <div className="text-xs text-muted-foreground">
           {item.type}
           {item.rCode !== "NOERROR" && <span className="ml-2">{item.rCode}</span>}
-          <span className="ml-2 sm:hidden">{item.client}</span>
+          <span className="ml-2 sm:hidden">{item.client || <Hidden />}</span>
         </div>
       </TableCell>
       <TableCell>
@@ -185,4 +191,9 @@ function QueryRow({ item }: { item: Schemas["QueryLogItem"] }) {
       </TableCell>
     </TableRow>
   );
+}
+
+/** A domain or client the query log was told not to keep (Settings → Privacy). */
+function Hidden() {
+  return <span className="text-muted-foreground italic">hidden</span>;
 }

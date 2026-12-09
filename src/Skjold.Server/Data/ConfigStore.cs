@@ -48,7 +48,31 @@ public sealed class ConfigStore(Database database, TimeProvider time)
     /// <summary>ETag of the snapshot this replica last applied.</summary>
     public string? AppliedSnapshotETag => _state.AppliedETag;
 
-    public ConfigSnapshot Snapshot() => new(InstanceId, Local.Name, Version, Settings, Adlists, Rules, LocalRecords);
+    public ConfigSnapshot Snapshot() => new(InstanceId, Local.Name, Version, Settings, Adlists, Rules, LocalRecords, LogCleanups: LogCleanups);
+
+    /// <summary>The latest query log cleanups (synced). Each instance runs the ones after <see cref="LogCleanupDone"/>.</summary>
+    public IReadOnlyList<LogCleanup> LogCleanups => _state.LogCleanups;
+
+    /// <summary>The last cleanup this instance ran on its own log (not synced).</summary>
+    public long LogCleanupDone => _state.LogCleanupDone;
+
+    private const int KeptCleanups = 20;
+
+    /// <summary>Asks every instance to clean its query log (on the primary; bumps the version).</summary>
+    public async Task<LogCleanup> AddLogCleanupAsync(LogCleanupKind kind)
+    {
+        LogCleanup? added = null;
+        await WriteAsync(ConfigChange.Settings, bumpVersion: true, (c, t) =>
+        {
+            added = new LogCleanup((LogCleanups.Count == 0 ? 0 : LogCleanups[^1].Id) + 1, kind, time.GetUtcNow());
+            var kept = LogCleanups.Append(added).TakeLast(KeptCleanups).ToArray();
+            return SetKv(c, t, "log_cleanups", JsonSerializer.Serialize(kept, Json));
+        });
+        return added!;
+    }
+
+    public Task SetLogCleanupDoneAsync(long id) =>
+        WriteAsync(ConfigChange.None, bumpVersion: false, (c, t) => SetKv(c, t, "log_cleanup_done", id.ToString()));
 
     /// <summary>The primary that wins between two claims: higher term, then the lower instance id.</summary>
     public static bool Outranks(long term, Guid id, long otherTerm, Guid otherId) =>
@@ -283,6 +307,8 @@ public sealed class ConfigStore(Database database, TimeProvider time)
             await SetKv(c, t, "applied_etag", snapshot.ETag);
             if (snapshot.Group is { } group)
                 await SetKv(c, t, "group_term", group.Term.ToString());
+            if (snapshot.LogCleanups is { } cleanups)
+                await SetKv(c, t, "log_cleanups", JsonSerializer.Serialize(cleanups, Json));
             if (Local.Role == InstanceRole.Replica && Local.PrimaryId != snapshot.InstanceId)
                 await SetKv(c, t, "local", JsonSerializer.Serialize(Local with { PrimaryId = snapshot.InstanceId }, Json));
 
@@ -376,7 +402,9 @@ public sealed class ConfigStore(Database database, TimeProvider time)
             adlists, states, rules, localRecords,
             kv.GetValueOrDefault("applied_etag"), kv.GetValueOrDefault("member_credential"),
             long.TryParse(kv.GetValueOrDefault("group_term"), out var term) ? term : 0,
-            kv.GetValueOrDefault("superseded") is { } superseded ? JsonSerializer.Deserialize<SupersededInfo>(superseded, Json) : null);
+            kv.GetValueOrDefault("superseded") is { } superseded ? JsonSerializer.Deserialize<SupersededInfo>(superseded, Json) : null,
+            kv.GetValueOrDefault("log_cleanups") is { } cleanups ? JsonSerializer.Deserialize<LogCleanup[]>(cleanups, Json)! : [],
+            long.TryParse(kv.GetValueOrDefault("log_cleanup_done"), out var done) ? done : 0);
     }
 
     private static Task SetKv(SqliteConnection connection, SqliteTransaction transaction, string key, string value) =>
@@ -426,7 +454,8 @@ public sealed class ConfigStore(Database database, TimeProvider time)
     private sealed record State(
         Guid InstanceId, long Version, SyncedSettings Settings, LocalSettings Local,
         IReadOnlyList<Adlist> Adlists, IReadOnlyDictionary<long, AdlistState> AdlistStates, IReadOnlyList<Rule> Rules,
-        IReadOnlyList<LocalDnsRecord> LocalRecords, string? AppliedETag, string? MemberCredential, long Term, SupersededInfo? Superseded);
+        IReadOnlyList<LocalDnsRecord> LocalRecords, string? AppliedETag, string? MemberCredential, long Term, SupersededInfo? Superseded,
+        IReadOnlyList<LogCleanup> LogCleanups, long LogCleanupDone);
 
     private sealed class LocalRecordRow
     {

@@ -80,6 +80,10 @@ public sealed class QueryLogWriter(Database database, ConfigStore config, TimePr
         {
             await using var connection = await database.OpenLogAsync();
             await using var transaction = await connection.BeginTransactionAsync();
+            // The level at the time of writing decides: lowering it also covers what's still queued.
+            var privacy = config.Settings.QueryLogPrivacy;
+            var hideDomains = privacy != QueryLogPrivacy.Everything;
+            var hideClients = privacy == QueryLogPrivacy.HideDomainsAndClients;
             await connection.ExecuteAsync(
                 """
                 INSERT INTO queries (ts, client, protocol, name, type, status, rcode, block_source, block_source_id, blocked_cname, upstream, duration_ms)
@@ -87,9 +91,12 @@ public sealed class QueryLogWriter(Database database, ConfigStore config, TimePr
                 """,
                 batch.Select(e => new
                 {
-                    Ts = e.Timestamp.ToUnixTimeMilliseconds(), e.Client, Protocol = (int)e.Protocol, e.Name, Type = (int)e.Type,
-                    Status = (int)e.Status, RCode = (int)e.RCode, BlockSource = (int)e.BlockSource, e.BlockSourceId,
-                    e.BlockedCname, e.Upstream, e.DurationMs,
+                    Ts = e.Timestamp.ToUnixTimeMilliseconds(), Client = hideClients ? "" : e.Client, Protocol = (int)e.Protocol,
+                    Name = hideDomains ? "" : e.Name, Type = (int)e.Type, Status = (int)e.Status, RCode = (int)e.RCode,
+                    BlockSource = (int)e.BlockSource,
+                    // A rule or local record names the domain, so only the kind of source is kept.
+                    BlockSourceId = hideDomains && NamesDomain(e.BlockSource) ? 0 : e.BlockSourceId, BlockedCname = hideDomains ? null : e.BlockedCname, e.Upstream,
+                    e.DurationMs,
                 }),
                 transaction);
             await transaction.CommitAsync();
@@ -99,6 +106,10 @@ public sealed class QueryLogWriter(Database database, ConfigStore config, TimePr
             logger.LogError(ex, "Failed to write {Count} query log entries", batch.Count);
         }
     }
+
+    /// <summary>Sources whose name is the domain itself.</summary>
+    public static bool NamesDomain(Skjold.Dns.Filtering.FilterSource source) =>
+        source is Skjold.Dns.Filtering.FilterSource.Rule or Skjold.Dns.Filtering.FilterSource.LocalRecord;
 
     private async Task CleanupAsync()
     {

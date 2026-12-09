@@ -51,6 +51,16 @@ Most things are configured in the UI or through the API. A few startup options a
 - Without a password or key, only DNS, `/api/health` and the API description (`/openapi/v1.json`) are reachable.
 - Everything travels as plain HTTP, so on an untrusted network put SkjoldDNS behind a reverse proxy with TLS.
 
+## Privacy
+
+Settings → Privacy decides what the query log records, for every instance:
+
+- **Show and record everything** (the default).
+- **Hide domains:** entries keep the time, the device, the result and how long it took, but not the domain. Rules and local records that matched aren't named either, since they name the domain.
+- **Hide domains and clients:** also leaves out which device asked.
+
+Counts, charts and percentages on the overview keep working at every level. Changing the level affects new entries only. To clean up what's already recorded, use **Remove domain data**, **Remove domain and client data** or **Clear all logs**. These run on every instance; an instance that's offline runs them when it's back. Removed data is overwritten in the database file, not just unlinked. Each instance deletes entries older than its history setting (Instances page, 7 days by default).
+
 ## Two or more instances
 
 Every machine uses the same compose file. Then:

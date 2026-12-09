@@ -69,3 +69,5 @@ public sealed record JoinCodeResponse(string Code, DateTimeOffset ExpiresAt, str
 
 /// <summary><see cref="PrimaryNotified"/> is false when the primary couldn't be reached; remove the instance there yourself.</summary>
 public sealed record LeaveResponse(bool PrimaryNotified, InstanceResponse Instance);
+
+public sealed record LogCleanupInput(LogCleanupKind Kind);

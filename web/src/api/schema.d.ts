@@ -189,6 +189,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/querylog/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clear the query log, or remove domains (and clients) from it, on every instance. Offline instances do it when they're back. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["LogCleanupInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LogCleanup"];
+                    };
+                };
+                /** @description Service Unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/state": {
         parameters: {
             query?: never;
@@ -2214,6 +2263,7 @@ export interface components {
             localRecords: null | components["schemas"]["LocalDnsRecord"][];
             auth: null | components["schemas"]["SyncedAuth"];
             group: null | components["schemas"]["GroupInfo"];
+            logCleanups: null | components["schemas"]["LogCleanup"][];
             eTag: null | string;
         };
         CountByName: {
@@ -2371,6 +2421,18 @@ export interface components {
             enabled: boolean;
             comment: null | string;
         };
+        LogCleanup: {
+            /** Format: int64 */
+            id: number;
+            kind: components["schemas"]["LogCleanupKind"];
+            /** Format: date-time */
+            requestedAt: string;
+        };
+        LogCleanupInput: {
+            kind: components["schemas"]["LogCleanupKind"];
+        };
+        /** @enum {unknown} */
+        LogCleanupKind: "ClearAll" | "RemoveDomains" | "RemoveDomainsAndClients";
         LoginRequest: {
             password: string;
         };
@@ -2435,6 +2497,8 @@ export interface components {
             /** Format: int64 */
             nextBefore: null | number;
         };
+        /** @enum {unknown} */
+        QueryLogPrivacy: "Everything" | "HideDomains" | "HideDomainsAndClients";
         /** @enum {unknown} */
         QueryStatus: "Forwarded" | "Allowed" | "Blocked" | "BlockedCname" | "Failed" | "Invalid" | "Local";
         Rule: {
@@ -2584,6 +2648,7 @@ export interface components {
             /** Format: int32 */
             cacheMaxTtl: number;
             cachePrefetch: boolean;
+            queryLogPrivacy: components["schemas"]["QueryLogPrivacy"];
         };
         TimelineBucket: {
             /** Format: date-time */

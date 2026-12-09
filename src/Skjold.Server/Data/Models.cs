@@ -30,7 +30,34 @@ public sealed record SyncedSettings
     public int CacheMaxTtl { get; init; } = 86_400;
     /// <summary>Refresh popular answers in the background shortly before they expire.</summary>
     public bool CachePrefetch { get; init; } = true;
+    /// <summary>What the query log records about each question.</summary>
+    public QueryLogPrivacy QueryLogPrivacy { get; init; } = QueryLogPrivacy.Everything;
 }
+
+/// <summary>How much the query log keeps. Counts, times, statuses and answers are always kept.</summary>
+public enum QueryLogPrivacy
+{
+    /// <summary>Record everything.</summary>
+    Everything,
+    /// <summary>Record without the domain names (also the alias a block was found behind).</summary>
+    HideDomains,
+    /// <summary>Record without the domain names and without who asked.</summary>
+    HideDomainsAndClients,
+}
+
+/// <summary>What a query log cleanup removes.</summary>
+public enum LogCleanupKind
+{
+    /// <summary>Delete every entry (the overview's numbers start over too).</summary>
+    ClearAll,
+    /// <summary>Keep the entries but blank their domain names.</summary>
+    RemoveDomains,
+    /// <summary>Keep the entries but blank their domain names and clients.</summary>
+    RemoveDomainsAndClients,
+}
+
+/// <summary>A cleanup asked for on some instance. Synced, so every instance cleans its own log once.</summary>
+public sealed record LogCleanup(long Id, LogCleanupKind Kind, DateTimeOffset RequestedAt);
 
 /// <summary>Settings that belong to one instance and are never synced.</summary>
 public sealed record LocalSettings
@@ -106,7 +133,7 @@ public sealed record LocalDnsRecord
 public sealed record ConfigSnapshot(
     Guid InstanceId, string InstanceName, long Version, SyncedSettings Settings,
     IReadOnlyList<Adlist> Adlists, IReadOnlyList<Rule> Rules, IReadOnlyList<LocalDnsRecord>? LocalRecords = null,
-    Skjold.Server.Auth.SyncedAuth? Auth = null, GroupInfo? Group = null)
+    Skjold.Server.Auth.SyncedAuth? Auth = null, GroupInfo? Group = null, IReadOnlyList<LogCleanup>? LogCleanups = null)
 {
     public string ETag => $"\"{InstanceId:N}-{Version}\"";
 }
