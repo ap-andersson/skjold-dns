@@ -190,8 +190,13 @@ public sealed class DnsListener(IDnsRequestHandler handler, DnsListenerOptions o
     private static string ClientName(IPAddress address) =>
         (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
 
+    private int _disposed;
+
+    /// <summary>Stops listening. Safe to call more than once (the host may stop its services twice when shutting down).</summary>
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+            return;
         await _stopping.CancelAsync();
         _udp?.Dispose();
         _tcp?.Stop();

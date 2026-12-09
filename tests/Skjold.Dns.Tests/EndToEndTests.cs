@@ -61,6 +61,16 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Stopping_twice_is_harmless()
+    {
+        // The host can stop its services twice while shutting down (seen on a slow CI runner).
+        var listener = new DnsListener(_fakeUpstream, new DnsListenerOptions { Address = IPAddress.Loopback, Port = 0 });
+        listener.Start();
+        await listener.DisposeAsync();
+        await listener.DisposeAsync();
+    }
+
+    [Fact]
     public async Task Forwards_allowed_queries()
     {
         var response = await QueryUdp("www.example.com");

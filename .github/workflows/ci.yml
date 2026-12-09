@@ -26,7 +26,11 @@ jobs:
           global-json-file: global.json
 
       - name: Test the server
-        run: dotnet test
+        run: dotnet test --report-xunit-trx --results-directory "${{ runner.temp }}/test-results"
+
+      - name: Show failed tests
+        if: failure()
+        run: python3 .github/scripts/trx-annotations.py "${{ runner.temp }}/test-results"
 
       - uses: actions/setup-node@v7
         with:
