@@ -242,7 +242,10 @@ public sealed class GroupKeeper(
             return members.All.Count == 0 ? null : new PrimaryInfo(config.InstanceId, local.Name, local.PublicUrl, config.Term);
         if (local.PrimaryId is not { } id)
             return null;
-        var name = sync.Status.PrimaryName ?? members.All.FirstOrDefault(m => m.InstanceId == id)?.Name ?? id.ToString();
+        // Right after following a new primary, the sync status may still name the old one until its first message.
+        var status = sync.Status;
+        var name = (status.PrimaryInstanceId == id ? status.PrimaryName : null)
+                   ?? members.All.FirstOrDefault(m => m.InstanceId == id)?.Name ?? id.ToString();
         return new PrimaryInfo(id, name, local.PrimaryUrl, config.Term);
     }
 
