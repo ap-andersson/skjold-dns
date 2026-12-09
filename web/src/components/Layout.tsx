@@ -5,7 +5,7 @@ import { api } from "@/api/client";
 import { keys, useInstance, useStatus } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { BlockingSwitch } from "@/components/BlockingSwitch";
-import { Shield } from "@/components/Shield";
+import { Logo } from "@/components/Logo";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
 
@@ -28,7 +28,7 @@ export function Layout() {
       <header className="border-b bg-card">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-6 pb-4 sm:px-6">
           <NavLink to="/" className="flex items-center gap-3 rounded-sm">
-            <Shield className="size-11" />
+            <Logo className="aspect-[1113/1274] h-12" />
             <span className="font-display text-3xl">SkjoldDNS</span>
           </NavLink>
           {status && (

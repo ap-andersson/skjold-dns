@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { authEvents } from "@/api/client";
 import { keys, useAuthState } from "@/api/hooks";
-import { Shield } from "@/components/Shield";
+import { Logo } from "@/components/Logo";
 import { LoginScreen, SetupScreen } from "@/pages/AuthScreens";
 
 /** Shows the first-run or login screen until there is a session, then the app. */
@@ -40,7 +40,7 @@ export function Centered({ children }: { children: React.ReactNode }) {
   return (
     <main className="grid min-h-dvh place-items-center px-4 py-10">
       <div className="w-full max-w-sm">
-        <Shield className="mb-6 size-12" />
+        <Logo className="mx-auto mb-8 aspect-[1113/1274] h-36" />
         {children}
       </div>
     </main>

@@ -72,6 +72,9 @@
   --blocked: #b3243a;        /* lingonberry */
   --blocked-soft: #f6e3e6;
   --online: #2e7d4f;         /* another instance is connected */
+  --logo-blue: #1f5c73;      /* the logo's light blue is too pale on white */
+  --logo-red: #e45c6c;
+  --logo-red-dark: #b2273e;
   --chart-1: #1f5c73;
   --chart-2: #b3243a;
   --chart-3: #5f8a9a;
@@ -103,6 +106,7 @@
   --blocked: #e5606f;
   --blocked-soft: #3a1f27;
   --online: #5cc98a;
+  --logo-blue: #6eadc4;
   --chart-1: #6fb3cb;
   --chart-2: #e5606f;
   --chart-3: #4c8299;
