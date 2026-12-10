@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
@@ -38,9 +39,18 @@ public sealed class QueryProcessor : IDnsRequestHandler
     private readonly ClientRateLimiter _rateLimiter;
 
     public const string CacheUpstreamName = "cache";
+    /// <summary>An expired answer from the cache, given because no upstream answered.</summary>
+    public const string StaleCacheUpstreamName = "cache (stale)";
     public const string LocalUpstreamName = "local";
 
     private readonly IDnsEvents _events;
+
+    /// <summary>
+    /// Questions being asked upstream right now. An identical question arriving meanwhile waits for the same
+    /// answer instead of asking again, like other resolvers do: a burst of devices (or one app asking twice)
+    /// costs the upstream one question.
+    /// </summary>
+    private readonly ConcurrentDictionary<(CacheKey Key, bool Tcp), Lazy<Task<UpstreamResponse?>>> _asking = new();
 
     public QueryProcessor(
         FilterEngine filter, IDnsSettingsProvider settings, IUpstreamForwarder forwarder, IQueryLogSink log,
@@ -141,6 +151,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
                 StartPrefetch(request, query, cacheKey, settings, upstreams);
 
             var message = cached.Message;
+            DnsResponseBuilder.CopyQuestionName(request.Span, query, message);
             var rcode = DnsFlags.RCode(DnsHeader.Read(message).Flags);
             if (context.Protocol == DnsProtocol.Udp && message.Length > query.MaxUdpResponseSize)
                 message = DnsResponseBuilder.Truncated(request.Span, query, rcode);
@@ -154,20 +165,49 @@ public sealed class QueryProcessor : IDnsRequestHandler
             return RateLimited(request, context, now, full, $"has {settings.MaxWaitingPerClient} queries waiting for an upstream", started);
 
         UpstreamResponse? upstream;
+        bool shared;
+        // Failed a moment ago: don't ask again yet (an old answer, if there is one, is given below).
+        var recentlyFailed = useCache && _cache!.IsFailing(cacheKey);
         try
         {
-            upstream = await _forwarder.ForwardAsync(
-                request, query, upstreams, context.Protocol == DnsProtocol.Tcp, settings.UpstreamTimeout, cancellationToken);
+            (upstream, shared) = recentlyFailed ? (null, true) : await AskUpstreamAsync(request, query, cacheKey, upstreams, context.Protocol == DnsProtocol.Tcp, settings, cancellationToken);
         }
         finally
         {
             if (limitWaiting)
                 _rateLimiter.StopWaiting(context.Client);
         }
+
+        // No answer, or only "can't": an old answer from the cache beats none (RFC 8767).
+        if ((upstream is null || DnsHeader.Read(upstream.Message).RCode == DnsRCode.ServFail)
+            && useCache && _cache!.TryGetStale(cacheKey, query.Id, out var stale))
+        {
+            var message = stale!.Message;
+            DnsResponseBuilder.CopyQuestionName(request.Span, query, message);
+            var rcode = DnsFlags.RCode(DnsHeader.Read(message).Flags);
+            if (context.Protocol == DnsProtocol.Udp && message.Length > query.MaxUdpResponseSize)
+                message = DnsResponseBuilder.Truncated(request.Span, query, rcode);
+            Log(now, context, question.Name, question.Type, status, rcode, decision, null, StaleCacheUpstreamName, started);
+            return message;
+        }
+
+        if (useCache && !shared && (upstream is null || DnsHeader.Read(upstream.Message).RCode == DnsRCode.ServFail))
+            _cache!.RememberFailure(cacheKey, settings.Cache.MaxEntries);
+
         if (upstream is null)
         {
-            Log(now, context, question.Name, question.Type, QueryStatus.Failed, DnsRCode.ServFail, decision, null, null, started);
+            Log(now, context, question.Name, question.Type, QueryStatus.Failed, DnsRCode.ServFail, decision, null,
+                recentlyFailed ? CacheUpstreamName : null, started);
             return DnsResponseBuilder.Failure(request.Span, query, DnsRCode.ServFail);
+        }
+
+        if (shared)
+        {
+            // Someone else's answer: this asker's ID and spelling of the name.
+            var copy = (byte[])upstream.Message.Clone();
+            DnsHeader.WriteId(copy, query.Id);
+            DnsResponseBuilder.CopyQuestionName(request.Span, query, copy);
+            upstream = upstream with { Message = copy };
         }
 
         var upstreamRCode = DnsRCode.NoError;
@@ -175,7 +215,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
         {
             var info = DnsResponseInfo.Parse(upstream.Message);
             upstreamRCode = info.RCode;
-            if (useCache)
+            if (useCache && !shared)
                 _cache!.Store(cacheKey, upstream.Message, info, settings.Cache);
             if (inspectCnames && FindBlockedCname(info.CanonicalNames) is ({ } cname, var cnameDecision))
                 return BlockedByCname(request.Span, query, settings, context, now, cname, cnameDecision, upstream.Server.ToString(), started);
@@ -191,6 +231,34 @@ public sealed class QueryProcessor : IDnsRequestHandler
         return context.Protocol == DnsProtocol.Udp && upstream.Message.Length > query.MaxUdpResponseSize
             ? DnsResponseBuilder.Truncated(request.Span, query, upstreamRCode)
             : upstream.Message;
+    }
+
+    /// <summary>
+    /// Asks the upstreams, or waits for the same question already being asked (Shared: true). Over TCP and UDP
+    /// they're asked apart, since a UDP answer may be truncated where a TCP asker needs it whole.
+    /// </summary>
+    private async Task<(UpstreamResponse? Response, bool Shared)> AskUpstreamAsync(
+        ReadOnlyMemory<byte> request, DnsQuery query, CacheKey key, IReadOnlyList<UpstreamServer> upstreams, bool tcp,
+        DnsSettings settings, CancellationToken cancellationToken)
+    {
+        var slot = (key, tcp);
+        Lazy<Task<UpstreamResponse?>> mine = null!;
+        mine = new Lazy<Task<UpstreamResponse?>>(async () =>
+        {
+            try
+            {
+                return await _forwarder.ForwardAsync(request, query, upstreams, tcp, settings.UpstreamTimeout, cancellationToken);
+            }
+            finally
+            {
+                _asking.TryRemove(new KeyValuePair<(CacheKey, bool), Lazy<Task<UpstreamResponse?>>>(slot, mine));
+            }
+        });
+        var asking = _asking.GetOrAdd(slot, mine);
+        if (ReferenceEquals(asking, mine))
+            return (await mine.Value, false);
+        // The first asker's cancellation (shutdown) ends the wait for everyone; that's fine.
+        return (await asking.Value.WaitAsync(cancellationToken), true);
     }
 
     /// <summary>

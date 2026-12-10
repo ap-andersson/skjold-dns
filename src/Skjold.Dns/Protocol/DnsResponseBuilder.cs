@@ -72,6 +72,22 @@ public static class DnsResponseBuilder
     /// An empty response with the TC bit set, telling a UDP client to retry over TCP.
     /// Used when an answer is larger than the client accepts over UDP.
     /// </summary>
+    /// <summary>
+    /// Gives an answer made for someone else's copy of the question (from the cache, or shared with an identical
+    /// question) this asker's spelling of the name: "Example.COM" gets "Example.COM" back. Some resolvers
+    /// randomise the case and drop answers that don't echo it (DNS 0x20).
+    /// </summary>
+    public static void CopyQuestionName(ReadOnlySpan<byte> query, DnsQuery parsed, Span<byte> response)
+    {
+        var nameEnd = parsed.Question.EndOffset - 4; // type and class follow the name
+        if (response.Length < nameEnd || nameEnd <= DnsHeader.Size || DnsHeader.Read(response).QdCount == 0)
+            return;
+        var theirs = query[DnsHeader.Size..nameEnd];
+        var ours = response[DnsHeader.Size..nameEnd];
+        if (System.Text.Ascii.EqualsIgnoreCase(theirs, ours))
+            theirs.CopyTo(ours);
+    }
+
     public static byte[] Truncated(ReadOnlySpan<byte> query, DnsQuery parsed, DnsRCode rcode) =>
         Build(query, parsed, (ushort)(ResponseFlags(parsed.Header.Flags, rcode) | DnsFlags.TC), [], 0, null);
 

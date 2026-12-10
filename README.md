@@ -255,6 +255,10 @@ With Docker's bridge network, IPv4 clients normally show their real addresses, b
 2. **Blocking:** your own rules and the lists. An allow match always beats a block match. Blocked questions get `0.0.0.0` / `::` (other types get no data), or NXDOMAIN if you prefer.
 3. **Questions about your own network stay on it:** reverse lookups of private addresses (192.168.x.x, 10.x.x.x, 172.16–31.x.x, 100.64–127.x.x, link-local, fd00::/8 and so on) and names without a dot, such as `nas`, go only to upstreams that are on your network, like your router (which knows its DHCP names). With no such upstream, SkjoldDNS answers "doesn't exist" itself, and the query log shows *Kept private*. Public resolvers can't answer these anyway and would only learn your addresses. You can turn this off under Settings → Upstream DNS.
 4. **The cache**, then the **upstreams**: most questions go to the fastest, picked at random weighted by speed so the others keep being measured, and one that stops answering is skipped for 30 seconds (doubling up to 5 minutes) until one query finds it answering again. If they all seem down they're all tried anyway, with a timeout each. Settings → Upstream DNS shows how each one is doing. Each upstream query uses a fresh UDP socket and a random ID; a truncated answer is retried over TCP. If the answer contains a CNAME to a blocked domain, it's blocked.
+   - Identical questions arriving at the same time are asked upstream once and all get that answer.
+   - A question with no answer halfway through the timeout is sent once more, so a lost packet costs a moment rather than the whole timeout.
+   - A SERVFAIL or REFUSED from one upstream is asked again at the next one.
+   - An upstream that times out on a question isn't counted as down if it answered anything else meanwhile, or if it answers a quick check (the root's name servers). A resolver chasing a dead domain is slow on that name, not down.
 
 Matching follows Pi-hole: plain and hosts-file list entries match exactly, Adblock-style `||domain^` entries match the domain and its subdomains. Your own rules are exact, wildcard (domain and subdomains) or regular expressions (.NET's non-backtracking engine, so a bad pattern can't hang it). Each list is its own frozen set, so the query log can say which list blocked a question and turning a list off needs no rebuild.
 
@@ -265,6 +269,10 @@ The query log and the overview show a device's name above its address when one i
 ### The cache
 
 Answers are kept as upstream sent them, keyed by name, type, class and EDNS flags, for the smallest TTL in the answer (min and max are settings). Negative answers live for their SOA's negative TTL, at most an hour; failures and truncated answers aren't cached. Blocking is checked before the cache, so list changes apply at once. An answer that's used in the last 10% of its life is refreshed in the background (prefetch). Each instance has its own cache, emptied when upstream or cache settings change.
+
+When no upstream answers, an expired answer up to a day old is given instead, with a TTL of 30 seconds (RFC 8767). The query log shows it as *An old answer from Skjold's cache*, so a restarting router doesn't take the network down with it. A question no upstream could answer is answered SERVFAIL for the next 5 seconds without asking again (RFC 9520, as Unbound does), so an app retrying a broken domain doesn't hammer the upstream. Answers from the cache repeat the name exactly as it was asked, capital letters included.
+
+TCP connections stay open until they've been quiet for 10 seconds, and several questions on one connection are answered side by side, each as soon as it's ready.
 
 ### Storage
 

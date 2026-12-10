@@ -24,6 +24,8 @@ public enum UpstreamState
 /// <list type="bullet">
 /// <item>Each answer updates a smoothed response time. The first upstream for a query is picked at random, weighted by
 /// speed (twice as fast, twice as likely), so the fastest gets most queries and the others keep being measured.</item>
+/// <item>A question that times out while the upstream answers others in the meantime is slow on that name (a recursive
+/// resolver chasing a dead domain), not down: it's counted, but nothing else changes.</item>
 /// <item>An upstream that doesn't answer is skipped for 30 seconds, then one real query tries it again; each further
 /// failure doubles the wait, up to 5 minutes. One answer brings it back.</item>
 /// <item>If every upstream is being skipped, they are all tried anyway (soonest back first), so a single upstream,
@@ -111,6 +113,7 @@ public sealed class UpstreamHealth(TimeProvider? time = null, ILogger<UpstreamHe
             state.Pause = TimeSpan.Zero;
             state.FailuresInARow = 0;
             state.Answered++;
+            state.LastAnswered = _time.GetUtcNow();
         }
 
         if (wasDown)
@@ -119,7 +122,16 @@ public sealed class UpstreamHealth(TimeProvider? time = null, ILogger<UpstreamHe
             _events.UpstreamBack(server);
     }
 
-    public void Failed(UpstreamServer server, string reason)
+    /// <summary>True when it answered something in the last <paramref name="within"/> (so a timeout now is a slow name).</summary>
+    public bool AnsweredWithin(UpstreamServer server, TimeSpan within)
+    {
+        var state = StateOf(server);
+        lock (state)
+            return state.LastAnswered is { } answered && answered > _time.GetUtcNow() - within;
+    }
+
+    /// <param name="waited">How long the question waited for it: answers to other questions in that time mean it's up.</param>
+    public void Failed(UpstreamServer server, string reason, TimeSpan waited = default)
     {
         var state = StateOf(server);
         var now = _time.GetUtcNow();
@@ -128,6 +140,15 @@ public sealed class UpstreamHealth(TimeProvider? time = null, ILogger<UpstreamHe
         int inARow;
         lock (state)
         {
+            if (state.LastAnswered is { } answered && answered > now - waited)
+            {
+                // It answered others while this one waited: slow on this name, not down.
+                state.Failed++;
+                state.LastFailure = now;
+                state.LastError = $"{reason} for one question; it answers others";
+                return;
+            }
+
             inARow = ++state.FailuresInARow;
             if (inARow >= ReportAfterFailures)
                 state.Reported = true;
@@ -174,6 +195,7 @@ public sealed class UpstreamHealth(TimeProvider? time = null, ILogger<UpstreamHe
         public long Answered;
         public long Failed;
         public DateTimeOffset? LastFailure;
+        public DateTimeOffset? LastAnswered;
         public string? LastError;
     }
 }

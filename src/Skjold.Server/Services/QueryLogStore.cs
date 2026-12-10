@@ -43,7 +43,7 @@ public sealed class QueryLogStore(Database database, ConfigStore config)
     private const string BlockedStatuses = "(2, 3)";
     /// <summary>Answered without blocking: forwarded, allowed by a rule (both possibly from cache), or local.</summary>
     private const string AllowedStatuses = "(0, 1, 6, 8)";
-    private const string UpstreamAnswered = "status IN (0, 1) AND upstream IS NOT NULL AND upstream <> 'cache'";
+    private const string UpstreamAnswered = "status IN (0, 1) AND upstream IS NOT NULL AND upstream NOT LIKE 'cache%'";
 
     public async Task<QueryLogPage> QueryAsync(QueryLogFilter filter, CancellationToken cancellationToken)
     {
@@ -115,7 +115,7 @@ public sealed class QueryLogStore(Database database, ConfigStore config)
             SELECT COUNT(*) AS Total,
                    COALESCE(SUM(status IN {BlockedStatuses}), 0) AS Blocked,
                    COALESCE(SUM({UpstreamAnswered}), 0) AS Forwarded,
-                   COALESCE(SUM(status IN (0, 1) AND upstream = 'cache'), 0) AS Cached,
+                   COALESCE(SUM(status IN (0, 1) AND upstream LIKE 'cache%'), 0) AS Cached,
                    COALESCE(SUM(status IN (6, 8)), 0) AS Local,
                    COALESCE(SUM(status = 4), 0) AS Failed,
                    COUNT(DISTINCT NULLIF(name, '')) AS Domains,

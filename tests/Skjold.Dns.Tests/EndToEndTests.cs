@@ -336,6 +336,162 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.Equal(0, _fakeUpstream.Count("nas.home.example"));
     }
 
+    [Fact]
+    public async Task Identical_questions_at_the_same_time_ask_the_upstream_once()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var asks = Enumerable.Range(0, 10).Select(async i =>
+        {
+            using var client = new UdpClient(AddressFamily.InterNetwork);
+            client.Connect(_server.UdpEndPoint!);
+            await client.SendAsync(ArSoft.Query("slow.example.com", id: (ushort)(100 + i)), token);
+            var result = await client.ReceiveAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(5), token);
+            return ArSoft.Decode(result.Buffer);
+        }).ToList();
+
+        var answers = await Task.WhenAll(asks);
+        Assert.Equal(Enumerable.Range(100, 10).Select(i => (ushort)i), answers.Select(a => a.TransactionID).Order());
+        Assert.All(answers, a => Assert.Single(a.AnswerRecords));
+        Assert.Equal(1, _fakeUpstream.Count("slow.example.com"));
+        await _log.WaitForEntries(10);
+        Assert.Equal(10, _log.All.Count(e => e.Upstream == _upstream.UdpEndPoint!.ToString()));
+    }
+
+    [Fact]
+    public async Task Answers_spell_the_name_the_way_it_was_asked()
+    {
+        await QueryUdp("www.example.com");
+        var cached = await QueryUdp("WwW.ExAmPlE.CoM", expectedLogEntries: 2);
+        Assert.Equal(QueryProcessor.CacheUpstreamName, _log.All[1].Upstream);
+        Assert.Equal("WwW.ExAmPlE.CoM.", cached.Questions.Single().Name.ToString());
+        Assert.Equal("WwW.ExAmPlE.CoM.", cached.AnswerRecords.Single().Name.ToString()); // compressed: points at the question
+    }
+
+    [Fact]
+    public async Task An_old_answer_is_given_when_no_upstream_answers()
+    {
+        await QueryUdp("www.example.com");
+        _time.Advance(TimeSpan.FromMinutes(10)); // the 60 s answer has expired
+        using var dead = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        dead.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        _settings.Current = _settings.Current with
+        {
+            Upstreams = [new UpstreamServer((IPEndPoint)dead.LocalEndPoint!)],
+            UpstreamTimeout = TimeSpan.FromMilliseconds(200),
+        };
+
+        var response = await QueryUdp("www.example.com", expectedLogEntries: 2);
+        Assert.Equal(ReturnCode.NoError, response.ReturnCode);
+        Assert.Equal((int)DnsCache.StaleTtl, Assert.IsType<ARecord>(response.AnswerRecords.Single()).TimeToLive);
+        Assert.Equal((QueryStatus.Forwarded, QueryProcessor.StaleCacheUpstreamName), (_log.All[1].Status, _log.All[1].Upstream));
+
+        var unknown = await QueryUdp("never-seen.example.com", expectedLogEntries: 3);
+        Assert.Equal(ReturnCode.ServerFailure, unknown.ReturnCode);
+    }
+
+    [Fact]
+    public async Task A_servfail_from_one_upstream_is_asked_again_at_the_next()
+    {
+        await using var failing = new DnsListener(new ServFailUpstream(), new DnsListenerOptions { Address = IPAddress.Loopback, Port = 0 });
+        failing.Start();
+        _settings.Current = _settings.Current with
+        {
+            Upstreams = [new UpstreamServer(failing.UdpEndPoint!), new UpstreamServer(_upstream.UdpEndPoint!)],
+        };
+
+        // The first upstream is picked at random, so ask a few times.
+        for (var i = 0; i < 6; i++)
+        {
+            var response = await QueryUdp($"n{i}.example.com", expectedLogEntries: i + 1);
+            Assert.Equal(ReturnCode.NoError, response.ReturnCode);
+            Assert.Single(response.AnswerRecords);
+        }
+    }
+
+    [Fact]
+    public async Task A_failure_is_remembered_for_a_few_seconds_instead_of_asking_again()
+    {
+        var servFail = new ServFailUpstream();
+        await using var failing = new DnsListener(servFail, new DnsListenerOptions { Address = IPAddress.Loopback, Port = 0 });
+        failing.Start();
+        _settings.Current = _settings.Current with { Upstreams = [new UpstreamServer(failing.UdpEndPoint!)] };
+
+        Assert.Equal(ReturnCode.ServerFailure, (await QueryUdp("broken.example.com")).ReturnCode);
+        Assert.Equal(ReturnCode.ServerFailure, (await QueryUdp("broken.example.com", expectedLogEntries: 2)).ReturnCode);
+        Assert.Equal(1, servFail.Asked);
+        Assert.Equal((QueryStatus.Failed, QueryProcessor.CacheUpstreamName), (_log.All[1].Status, _log.All[1].Upstream));
+
+        _time.Advance(DnsCache.FailureFor);
+        await QueryUdp("broken.example.com", expectedLogEntries: 3);
+        Assert.Equal(2, servFail.Asked);
+    }
+
+    [Fact]
+    public async Task An_upstream_silent_only_on_dead_names_is_slow_not_down()
+    {
+        await using var picky = new DnsListener(new SilentOnDeadNamesUpstream(), new DnsListenerOptions { Address = IPAddress.Loopback, Port = 0 });
+        picky.Start();
+        var server = new UpstreamServer(picky.UdpEndPoint!);
+        var health = new UpstreamHealth();
+        var forwarder = new UpstreamForwarder(health: health);
+        var token = TestContext.Current.CancellationToken;
+
+        // Nothing else is asked meanwhile, so only the root check can tell it's alive.
+        for (var i = 0; i < 3; i++)
+        {
+            var query = ArSoft.Query($"dead{i}.example.com");
+            Assert.Null(await forwarder.ForwardAsync(query, DnsQuery.Parse(query), [server], false, TimeSpan.FromMilliseconds(300), token));
+        }
+
+        var status = health.Status([server]).Single();
+        Assert.Equal((UpstreamState.Up, 3L), (status.State, status.Failed));
+    }
+
+    [Fact]
+    public async Task A_lost_question_is_sent_again_before_the_timeout()
+    {
+        using var lossy = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        lossy.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var token = TestContext.Current.CancellationToken;
+        var answering = Task.Run(async () =>
+        {
+            var buffer = new byte[1500];
+            EndPoint from = new IPEndPoint(IPAddress.Any, 0);
+            await lossy.ReceiveFromAsync(buffer, from, token); // "lost"
+            var second = await lossy.ReceiveFromAsync(buffer, from, token);
+            var query = ArSoft.Decode(buffer[..second.ReceivedBytes]);
+            var response = query.CreateResponseInstance();
+            response.AnswerRecords.Add(new ARecord(query.Questions[0].Name, 60, IPAddress.Parse("192.0.2.9")));
+            await lossy.SendToAsync(ArSoft.Encode(response), second.RemoteEndPoint, token);
+        }, token);
+        _settings.Current = _settings.Current with
+        {
+            Upstreams = [new UpstreamServer((IPEndPoint)lossy.LocalEndPoint!)],
+            UpstreamTimeout = TimeSpan.FromSeconds(2),
+        };
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var answer = await QueryUdp("lossy.example.com");
+        Assert.Equal(IPAddress.Parse("192.0.2.9"), Assert.IsType<ARecord>(answer.AnswerRecords.Single()).Address);
+        Assert.InRange(started.Elapsed, TimeSpan.FromMilliseconds(900), TimeSpan.FromMilliseconds(1900));
+        await answering;
+    }
+
+    [Fact]
+    public async Task Questions_on_one_tcp_connection_are_answered_as_soon_as_each_is_ready()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var client = new TcpClient(AddressFamily.InterNetwork);
+        await client.ConnectAsync(_server.TcpEndPoint!, token);
+        var stream = client.GetStream();
+        await DnsTcp.WriteMessageAsync(stream, ArSoft.Query("slow.example.com", id: 1), token);
+        await DnsTcp.WriteMessageAsync(stream, ArSoft.Query("www.example.com", id: 2), token);
+
+        var first = ArSoft.Decode((await DnsTcp.ReadMessageAsync(stream, token).WaitAsync(TimeSpan.FromSeconds(5), token))!);
+        var second = ArSoft.Decode((await DnsTcp.ReadMessageAsync(stream, token).WaitAsync(TimeSpan.FromSeconds(5), token))!);
+        Assert.Equal((2, 1), (first.TransactionID, second.TransactionID));
+    }
+
     private async Task<DnsMessage> QueryUdp(string name, RecordType type = RecordType.A, int expectedLogEntries = 1)
     {
         using var client = new UdpClient(AddressFamily.InterNetwork);
@@ -370,6 +526,33 @@ public sealed class EndToEndTests : IAsyncLifetime
         }
     }
 
+    /// <summary>Never answers names starting with "dead" (a resolver chasing a dead domain); answers everything else.</summary>
+    private sealed class SilentOnDeadNamesUpstream : IDnsRequestHandler
+    {
+        public Task<byte[]?> HandleAsync(ReadOnlyMemory<byte> request, DnsRequestContext context, CancellationToken cancellationToken)
+        {
+            var query = ArSoft.Decode(request.ToArray());
+            if (query.Questions[0].Name.ToString().StartsWith("dead"))
+                return Task.FromResult<byte[]?>(null);
+            return Task.FromResult<byte[]?>(ArSoft.Encode(query.CreateResponseInstance()));
+        }
+    }
+
+    /// <summary>Answers SERVFAIL to everything, like a resolver that can't reach anything.</summary>
+    private sealed class ServFailUpstream : IDnsRequestHandler
+    {
+        private int _asked;
+        public int Asked => Volatile.Read(ref _asked);
+
+        public Task<byte[]?> HandleAsync(ReadOnlyMemory<byte> request, DnsRequestContext context, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _asked);
+            var response = ArSoft.Decode(request.ToArray()).CreateResponseInstance();
+            response.ReturnCode = ReturnCode.ServerFailure;
+            return Task.FromResult<byte[]?>(ArSoft.Encode(response));
+        }
+    }
+
     /// <summary>
     /// Answers A 192.0.2.1; CNAMEs cloaked.* to a blocked tracker; big.* is too large for UDP; rude.* sends its
     /// large answer over UDP anyway.
@@ -386,6 +569,13 @@ public sealed class EndToEndTests : IAsyncLifetime
             var query = ArSoft.Decode(bytes);
             var name = query.Questions[0].Name.ToString().TrimEnd('.');
             _counts.AddOrUpdate(name, 1, (_, n) => n + 1);
+
+            if (name.StartsWith("slow."))
+            {
+                var slow = query.CreateResponseInstance();
+                slow.AnswerRecords.Add(new ARecord(query.Questions[0].Name, 60, IPAddress.Parse("192.0.2.2")));
+                return Task.Delay(300, cancellationToken).ContinueWith(_ => (byte[]?)ArSoft.Encode(slow), cancellationToken);
+            }
 
             if (name.StartsWith("cloaked."))
                 return Task.FromResult<byte[]?>(ArSoft.CnameResponse(bytes, ["tracker.bad.example"], IPAddress.Parse("192.0.2.66")));

@@ -41,9 +41,29 @@ public class CacheTests
 
         _time.Advance(TimeSpan.FromSeconds(200));
         Assert.False(_cache.TryGet(CacheKey.For(query), 1, out _));
-        Assert.Equal(0, _cache.Stats.Entries);
+        Assert.Equal(1, _cache.Stats.Entries); // kept for a stale answer
         Assert.Equal(1, _cache.Stats.Hits);
         Assert.Equal(1, _cache.Stats.Misses);
+    }
+
+    [Fact]
+    public void An_expired_answer_is_kept_a_day_for_when_no_upstream_answers()
+    {
+        var (query, response) = Answer("www.example.com", 300);
+        Assert.True(Store(query, response));
+        _time.Advance(TimeSpan.FromHours(5));
+
+        Assert.False(_cache.TryGet(CacheKey.For(query), 1, out _));
+        Assert.True(_cache.TryGetStale(CacheKey.For(query), 0xCAFE, out var stale));
+        var message = ArSoft.Decode(stale!.Message);
+        Assert.Equal(0xCAFE, message.TransactionID);
+        Assert.Equal((int)DnsCache.StaleTtl, message.AnswerRecords.Single().TimeToLive);
+        Assert.Equal(1, _cache.Stats.StaleAnswers);
+
+        _time.Advance(TimeSpan.FromSeconds(DnsCache.StaleForSeconds));
+        Assert.False(_cache.TryGetStale(CacheKey.For(query), 1, out _));
+        Assert.False(_cache.TryGet(CacheKey.For(query), 1, out _));
+        Assert.Equal(0, _cache.Stats.Entries);
     }
 
     [Fact]

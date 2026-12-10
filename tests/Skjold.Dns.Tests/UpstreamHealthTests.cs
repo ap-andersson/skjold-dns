@@ -102,6 +102,29 @@ public sealed class UpstreamHealthTests
         Assert.Equal(["down 192.0.2.1 2", "back 192.0.2.1"], events.Seen);
     }
 
+    [Fact]
+    public void A_question_that_times_out_while_others_are_answered_is_a_slow_name_not_a_down_upstream()
+    {
+        var events = new RecordingEvents();
+        var health = new UpstreamHealth(_time, events: events);
+        health.Answered(A, TimeSpan.FromMilliseconds(5));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        health.Answered(A, TimeSpan.FromMilliseconds(5)); // while the slow one waited
+        _time.Advance(TimeSpan.FromSeconds(1));
+
+        for (var i = 0; i < 3; i++)
+            health.Failed(A, "no answer within 2000 ms", waited: TimeSpan.FromSeconds(2));
+
+        var status = health.Status([A]).Single();
+        Assert.Equal((UpstreamState.Up, 3L), (status.State, status.Failed));
+        Assert.Empty(events.Seen);
+
+        // Nothing at all for the whole wait: that's down.
+        _time.Advance(TimeSpan.FromSeconds(5));
+        health.Failed(A, "no answer within 2000 ms", waited: TimeSpan.FromSeconds(2));
+        Assert.Equal(UpstreamState.Down, health.Status([A]).Single().State);
+    }
+
     private sealed class RecordingEvents : IDnsEvents
     {
         public List<string> Seen { get; } = [];

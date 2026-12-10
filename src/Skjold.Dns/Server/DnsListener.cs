@@ -22,7 +22,11 @@ public sealed record DnsListenerOptions
     /// <summary>Told when a query finds no room.</summary>
     public IDnsEvents Events { get; init; } = NoDnsEvents.Instance;
     public TimeSpan TcpIdleTimeout { get; init; } = TimeSpan.FromSeconds(10);
-    public int MaxQueriesPerTcpConnection { get; init; } = 100;
+    /// <summary>
+    /// No limit by default, like Unbound and dnsmasq: a connection closes when it's been quiet for
+    /// <see cref="TcpIdleTimeout"/>. Closing a busy one makes the client lose the question it just sent.
+    /// </summary>
+    public int MaxQueriesPerTcpConnection { get; init; } = int.MaxValue;
 }
 
 /// <summary>Listens for DNS over UDP and TCP and hands requests to an <see cref="IDnsRequestHandler"/>.</summary>
@@ -154,49 +158,107 @@ public sealed class DnsListener(IDnsRequestHandler handler, DnsListenerOptions o
         }
     }
 
+    /// <summary>Questions one TCP connection may have waiting at once; the next is read when one is answered.</summary>
+    public const int MaxPipelinedPerTcpConnection = 16;
+
+    /// <summary>
+    /// Answers the questions on one TCP connection side by side, each as soon as it's ready (RFC 7766 pipelining):
+    /// one slow name doesn't hold up the others. Resolvers and DNS-over-TLS clients send several at once.
+    /// </summary>
     private async Task HandleTcpAsync(TcpClient client, CancellationToken token)
     {
         using var _ = client;
         var remote = (IPEndPoint)client.Client.RemoteEndPoint!;
         var context = new DnsRequestContext(ClientName(remote.Address), DnsProtocol.Tcp);
+        using var room = new SemaphoreSlim(MaxPipelinedPerTcpConnection);
+        using var writing = new SemaphoreSlim(1);
+        using var closing = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var answering = new List<Task>();
         try
         {
             await using var stream = client.GetStream();
-            for (var i = 0; i < options.MaxQueriesPerTcpConnection; i++)
+            try
             {
-                using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
-                idle.CancelAfter(options.TcpIdleTimeout);
-                var request = await DnsTcp.ReadMessageAsync(stream, idle.Token);
-                if (request is null)
-                    return;
+                for (long i = 0; i < options.MaxQueriesPerTcpConnection && !closing.IsCancellationRequested; i++)
+                {
+                    await room.WaitAsync(closing.Token);
+                    byte[]? request;
+                    using (var idle = CancellationTokenSource.CreateLinkedTokenSource(closing.Token))
+                    {
+                        idle.CancelAfter(options.TcpIdleTimeout);
+                        request = await DnsTcp.ReadMessageAsync(stream, idle.Token);
+                    }
+                    if (request is null)
+                        break;
 
-                byte[]? response;
-                if (!TryEnter())
-                {
-                    _logger.LogWarning("Answering TCP query with SERVFAIL: too many queries in flight");
-                    options.Events.ListenerFull();
-                    response = DnsResponseBuilder.Error(request, DnsRCode.ServFail) is { Length: > 0 } busy ? busy : null;
+                    answering.RemoveAll(t => t.IsCompleted);
+                    answering.Add(AnswerAsync(request));
                 }
-                else
+            }
+            catch (OperationCanceledException)
+            {
+                // Idle (nothing more asked) or shutdown; answer what was asked.
+            }
+
+            await Task.WhenAll(answering);
+
+            async Task AnswerAsync(byte[] request)
+            {
+                try
                 {
+                    byte[]? response;
+                    if (!TryEnter())
+                    {
+                        _logger.LogWarning("Answering TCP query with SERVFAIL: too many queries in flight");
+                        options.Events.ListenerFull();
+                        response = DnsResponseBuilder.Error(request, DnsRCode.ServFail) is { Length: > 0 } busy ? busy : null;
+                    }
+                    else
+                    {
+                        try
+                        {
+                            response = await handler.HandleAsync(request, context, token);
+                        }
+                        finally
+                        {
+                            Interlocked.Decrement(ref _inFlight);
+                        }
+                    }
+
+                    if (response is null)
+                    {
+                        closing.Cancel(); // garbage: hang up after the answers already on their way
+                        return;
+                    }
+
+                    await writing.WaitAsync(token);
                     try
                     {
-                        response = await handler.HandleAsync(request, context, token);
+                        await DnsTcp.WriteMessageAsync(stream, response, token);
                     }
                     finally
                     {
-                        Interlocked.Decrement(ref _inFlight);
+                        writing.Release();
                     }
                 }
-
-                if (response is null)
-                    return;
-                await DnsTcp.WriteMessageAsync(stream, response, token);
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException or ObjectDisposedException)
+                {
+                    closing.Cancel(); // the client hung up, or shutdown
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Error answering a TCP query from {Client}", remote);
+                    closing.Cancel();
+                }
+                finally
+                {
+                    room.Release();
+                }
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException)
         {
-            // Idle timeout, client hang-up or shutdown.
+            // Client hang-up or shutdown.
         }
         catch (Exception ex)
         {

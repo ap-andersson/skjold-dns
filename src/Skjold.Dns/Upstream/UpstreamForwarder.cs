@@ -43,6 +43,9 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null,
         ReadOnlyMemory<byte> query, DnsQuery parsed, IReadOnlyList<UpstreamServer> servers,
         bool clientUsesTcp, TimeSpan timeout, CancellationToken cancellationToken)
     {
+        // A SERVFAIL or REFUSED is that server's trouble (a broken zone it can't validate, a server that won't
+        // serve us); another upstream may answer properly. Kept in case none does.
+        UpstreamResponse? refusal = null;
         foreach (var server in _health.Order(servers))
         {
             var started = Stopwatch.GetTimestamp();
@@ -55,12 +58,19 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null,
                     response = await QueryTcpAsync(query, parsed, server, timeout, cancellationToken);
                 if (response is null)
                 {
-                    _health.Failed(server, $"no answer within {timeout.TotalMilliseconds:0} ms");
+                    await TimedOutAsync(server, Stopwatch.GetElapsedTime(started), timeout);
                     continue;
                 }
 
                 DnsHeader.WriteId(response, parsed.Id);
-                return new UpstreamResponse(response, server);
+                var answer = new UpstreamResponse(response, server);
+                if (DnsHeader.Read(response).RCode is DnsRCode.ServFail or DnsRCode.Refused)
+                {
+                    refusal ??= answer;
+                    continue;
+                }
+
+                return answer;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -69,14 +79,63 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null,
             catch (Exception ex) when (ex is SocketException or OperationCanceledException or IOException or DnsFormatException)
             {
                 _logger.LogDebug(ex, "Upstream {Server} failed for {Name}", server, parsed.Question.Name);
-                _health.Failed(server, ex is OperationCanceledException ? $"no answer within {timeout.TotalMilliseconds:0} ms" : ex.Message);
+                if (ex is OperationCanceledException)
+                    await TimedOutAsync(server, Stopwatch.GetElapsedTime(started), timeout);
+                else
+                    _health.Failed(server, ex.Message, Stopwatch.GetElapsedTime(started));
             }
         }
 
-        return null;
+        return refusal;
     }
 
-    /// <summary>The answer, or null on timeout. TooLarge: the answer didn't fit the room the client allows (ask over TCP).</summary>
+    /// <summary>
+    /// A question got no answer. If nothing else came from that upstream meanwhile, it's asked something every
+    /// server answers at once (the root's name servers) before it counts as down: a resolver chasing a dead domain
+    /// is slow on that name, not down, even when nothing else was asked. Checks of one server at once share one question.
+    /// </summary>
+    private async Task TimedOutAsync(UpstreamServer server, TimeSpan waited, TimeSpan timeout)
+    {
+        if (!_health.AnsweredWithin(server, waited))
+        {
+            var check = _checks.GetOrAdd(server, s => new Lazy<Task>(() => CheckAsync(s, timeout)));
+            await check.Value;
+        }
+
+        _health.Failed(server, $"no answer within {timeout.TotalMilliseconds:0} ms", waited);
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<UpstreamServer, Lazy<Task>> _checks = new();
+
+    private async Task CheckAsync(UpstreamServer server, TimeSpan timeout)
+    {
+        try
+        {
+            var started = Stopwatch.GetTimestamp();
+            var (response, tooLarge) = await QueryUdpAsync(RootQuery, DnsQuery.Parse(RootQuery), server, Min(timeout, TimeSpan.FromSeconds(1)), CancellationToken.None);
+            if (response is not null || tooLarge)
+                _health.Answered(server, Stopwatch.GetElapsedTime(started));
+        }
+        catch (Exception ex) when (ex is SocketException or OperationCanceledException or IOException or DnsFormatException)
+        {
+            // Down after all.
+        }
+        finally
+        {
+            _checks.TryRemove(server, out _);
+        }
+    }
+
+    private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
+
+    /// <summary>". NS" with recursion desired: any resolver has the answer at hand.</summary>
+    private static readonly byte[] RootQuery = [0, 0, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, (byte)DnsType.NS, 0, 1];
+
+    /// <summary>
+    /// The answer, or null on timeout. TooLarge: the answer didn't fit the room the client allows (ask over TCP).
+    /// With no answer halfway through the timeout the question is sent once more, as other resolvers do: a lost
+    /// UDP packet then costs a moment instead of the whole timeout.
+    /// </summary>
     private static async Task<(byte[]? Response, bool TooLarge)> QueryUdpAsync(
         ReadOnlyMemory<byte> query, DnsQuery parsed, UpstreamServer server, TimeSpan timeout, CancellationToken cancellationToken)
     {
@@ -93,6 +152,8 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null,
 
         var allowed = Math.Min(parsed.MaxUdpResponseSize, MaxUdpBuffer);
         var buffer = ArrayPool<byte>.Shared.Rent(allowed);
+        using var resendCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token);
+        var resend = Task.Delay(timeout / 2, resendCts.Token);
         try
         {
             while (true)
@@ -100,7 +161,20 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null,
                 int received;
                 try
                 {
-                    received = await socket.ReceiveAsync(buffer, SocketFlags.None, timeoutCts.Token);
+                    var receiving = socket.ReceiveAsync(buffer, SocketFlags.None, timeoutCts.Token).AsTask();
+                    if (!resend.IsCompleted && await Task.WhenAny(receiving, resend) == resend && !receiving.IsCompleted
+                        && resend.IsCompletedSuccessfully)
+                    {
+                        try
+                        {
+                            await socket.SendAsync(outgoing, SocketFlags.None, timeoutCts.Token); // same ID: either answer will do
+                        }
+                        catch (SocketException)
+                        {
+                            // The first one is still out there; keep waiting for it.
+                        }
+                    }
+                    received = await receiving;
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
@@ -117,11 +191,13 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null,
                 }
                 if (IsMatchingResponse(response, id, parsed))
                     return (response.ToArray(), false);
-                // Otherwise: a stray or spoofed packet, keep waiting.
+                // Otherwise: a stray or spoofed packet (or the second answer to a resent question), keep waiting.
             }
         }
         finally
         {
+            resendCts.Cancel();
+            socket.Dispose(); // ends any receive still running before its buffer goes back
             ArrayPool<byte>.Shared.Return(buffer);
         }
     }

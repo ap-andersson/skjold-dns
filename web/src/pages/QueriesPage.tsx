@@ -149,6 +149,7 @@ function QueryRow({ item }: { item: Schemas["QueryLogItem"] }) {
   else if (item.status === "Local") reason = "Your local DNS";
   else if (item.status === "KeptPrivate") reason = "Not sent to public upstreams";
   else if (item.upstream === "cache") reason = "Skjold's cache";
+  else if (item.upstream === "cache (stale)") reason = "An old answer from Skjold's cache (no upstream answered)";
   else if (item.upstream) reason = item.upstream;
 
   return (
