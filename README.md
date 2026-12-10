@@ -227,6 +227,10 @@ With Docker's bridge network, IPv4 clients normally show their real addresses, b
 
 Matching follows Pi-hole: plain and hosts-file list entries match exactly, Adblock-style `||domain^` entries match the domain and its subdomains. Your own rules are exact, wildcard (domain and subdomains) or regular expressions (.NET's non-backtracking engine, so a bad pattern can't hang it). Each list is its own frozen set, so the query log can say which list blocked a question and turning a list off needs no rebuild.
 
+### Device names
+
+The query log and the overview show a device's name above its address when one is known. Names come from your local DNS records, then from a reverse lookup at the upstreams on your own network: a router usually knows the names of the devices it gave addresses to. Public upstreams are never asked, so with only those, your local records are the only source. Answers are kept for an hour (ten minutes when there's no name). The device filter on the Queries page matches names too.
+
 ### The cache
 
 Answers are kept as upstream sent them, keyed by name, type, class and EDNS flags, for the smallest TTL in the answer (min and max are settings). Negative answers live for their SOA's negative TTL, at most an hour; failures and truncated answers aren't cached. Blocking is checked before the cache, so list changes apply at once. An answer that's used in the last 10% of its life is refreshed in the background (prefetch). Each instance has its own cache, emptied when upstream or cache settings change.

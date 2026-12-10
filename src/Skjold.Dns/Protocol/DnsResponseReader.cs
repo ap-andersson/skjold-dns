@@ -6,12 +6,13 @@ namespace Skjold.Dns.Protocol;
 /// A summary of an upstream response: what filtering, caching and logging need.
 /// </summary>
 /// <param name="CanonicalNames">Every CNAME target in the answer section, in order.</param>
+/// <param name="PointerNames">Every PTR target in the answer section, in order (names for a reverse lookup).</param>
 /// <param name="TtlOffsets">Offset of the TTL field of every record except OPT, for rewriting TTLs in cached copies.</param>
 /// <param name="MinTtl">Smallest TTL among answer records, or null when there are none.</param>
 /// <param name="NegativeTtl">For NXDOMAIN/NODATA: min(SOA TTL, SOA MINIMUM) from the authority section (RFC 2308), else null.</param>
 public sealed record DnsResponseInfo(
     DnsHeader Header, DnsQuestion? Question, IReadOnlyList<string> CanonicalNames, int AnswerCount,
-    IReadOnlyList<int> TtlOffsets, uint? MinTtl, uint? NegativeTtl)
+    IReadOnlyList<int> TtlOffsets, uint? MinTtl, uint? NegativeTtl, IReadOnlyList<string> PointerNames)
 {
     public DnsRCode RCode => Header.RCode;
 
@@ -29,6 +30,7 @@ public sealed record DnsResponseInfo(
         }
 
         List<string>? cnames = null;
+        List<string>? pointers = null;
         var ttlOffsets = new List<int>();
         uint? minTtl = null;
         uint? negativeTtl = null;
@@ -60,6 +62,8 @@ public sealed record DnsResponseInfo(
                 minTtl = minTtl is null ? ttl : Math.Min(minTtl.Value, ttl);
                 if (type == DnsType.CNAME)
                     (cnames ??= []).Add(DnsName.Read(message, rdata, out _));
+                else if (type == DnsType.PTR)
+                    (pointers ??= []).Add(DnsName.Read(message, rdata, out _));
             }
             else if (section == 1 && type == DnsType.SOA && negativeTtl is null)
             {
@@ -72,6 +76,7 @@ public sealed record DnsResponseInfo(
             position = rdata + rdLength;
         }
 
-        return new DnsResponseInfo(header, question, cnames ?? (IReadOnlyList<string>)[], header.AnCount, ttlOffsets, minTtl, negativeTtl);
+        return new DnsResponseInfo(header, question, cnames ?? (IReadOnlyList<string>)[], header.AnCount, ttlOffsets, minTtl, negativeTtl,
+            pointers ?? (IReadOnlyList<string>)[]);
     }
 }

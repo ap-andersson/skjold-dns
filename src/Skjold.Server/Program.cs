@@ -38,6 +38,7 @@ builder.Services.AddSingleton<IDnsSettingsProvider, DnsSettingsProvider>();
 builder.Services.AddSingleton<IUpstreamForwarder, UpstreamForwarder>();
 builder.Services.AddSingleton<QueryLogStore>();
 builder.Services.AddSingleton<GroupStats>();
+builder.Services.AddSingleton<ClientNames>();
 builder.Services.AddSingleton<SyncHub>();
 builder.Services.AddSingleton<MemberStore>();
 builder.Services.AddSingleton<JoinCodes>();

@@ -143,7 +143,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Newest first. Page with ?before=<nextBefore>. status is a comma-separated list. */
+        /** Newest first. Page with ?before=<nextBefore>. status is a comma-separated list. client is an address, or part of a device's name. */
         get: {
             parameters: {
                 query?: {
@@ -2413,6 +2413,7 @@ export interface components {
             upstream: null | string;
             /** Format: double */
             durationMs: number;
+            clientNames: null | string[];
         };
         QueryLogPage: {
             items: components["schemas"]["QueryLogItem"][];
@@ -2589,6 +2590,7 @@ export interface components {
             name: string;
             /** Format: int64 */
             count: number;
+            names: null | string[];
         };
     };
     responses: never;

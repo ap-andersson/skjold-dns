@@ -3,6 +3,7 @@ import { useDeferredValue, useState } from "react";
 import { api, call, type Schemas } from "@/api/client";
 import { useAction } from "@/api/hooks";
 import { PageHeader } from "@/components/Layout";
+import { ClientLabel } from "@/components/ClientLabel";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -70,10 +71,10 @@ export function QueriesPage() {
           aria-label="Search domains"
         />
         <Input
-          placeholder="Device IP"
+          placeholder="Device IP or name"
           value={client}
           onChange={(e) => setClient(e.target.value)}
-          aria-label="Device IP"
+          aria-label="Device IP or name"
         />
         <Select value={result} onValueChange={setResult}>
           <SelectTrigger aria-label="Result" className="w-full">
@@ -155,7 +156,9 @@ function QueryRow({ item }: { item: Schemas["QueryLogItem"] }) {
       <TableCell className="text-muted-foreground" title={item.timestamp}>
         {formatTime(item.timestamp)}
       </TableCell>
-      <TableCell className="hidden truncate sm:table-cell">{item.client || <Hidden />}</TableCell>
+      <TableCell className="hidden max-w-56 sm:table-cell">
+        {item.client ? <ClientLabel address={item.client} names={item.clientNames} /> : <Hidden />}
+      </TableCell>
       <TableCell className="max-w-80">
         <div className="truncate" title={item.name}>
           {item.name || <Hidden />}
@@ -163,7 +166,7 @@ function QueryRow({ item }: { item: Schemas["QueryLogItem"] }) {
         <div className="text-xs text-muted-foreground">
           {item.type}
           {item.rCode !== "NOERROR" && <span className="ml-2">{item.rCode}</span>}
-          <span className="ml-2 sm:hidden">{item.client || <Hidden />}</span>
+          <span className="ml-2 sm:hidden">{item.client ? (item.clientNames?.[0] ?? item.client) : <Hidden />}</span>
         </div>
       </TableCell>
       <TableCell>

@@ -81,6 +81,10 @@ public sealed class LocalRecordSet
         return null;
     }
 
+    /// <summary>The names local records give this address (its PTR answer), or none.</summary>
+    public IReadOnlyList<string> NamesFor(IPAddress address) =>
+        _reverse.TryGetValue(ReverseName(address), out var reverse) ? reverse.Names : [];
+
     /// <summary>192.168.1.5 → 5.1.168.192.in-addr.arpa; IPv6 → nibbles in reverse under ip6.arpa.</summary>
     public static string ReverseName(IPAddress address)
     {

@@ -10,13 +10,13 @@ namespace Skjold.Server.Services;
 public sealed record QueryLogItem(
     long Id, DateTimeOffset Timestamp, string Client, DnsProtocol Protocol, string Name, string Type, QueryStatus Status,
     string RCode, FilterSource BlockSource, long BlockSourceId, string? BlockSourceName, string? BlockedCname,
-    string? Upstream, double DurationMs);
+    string? Upstream, double DurationMs, IReadOnlyList<string>? ClientNames = null);
 
 public sealed record QueryLogPage(IReadOnlyList<QueryLogItem> Items, long? NextBefore);
 
 public sealed record QueryLogFilter(
     int Limit = 100, long? Before = null, string? Client = null, string? Domain = null, QueryStatus[]? Status = null,
-    DateTimeOffset? From = null, DateTimeOffset? To = null);
+    DateTimeOffset? From = null, DateTimeOffset? To = null, IReadOnlyList<string>? Clients = null);
 
 public sealed record StatsSummary(
     DateTimeOffset From, DateTimeOffset To, long TotalQueries, long BlockedQueries, double BlockedPercent,
@@ -25,7 +25,8 @@ public sealed record StatsSummary(
 
 public sealed record TimelineBucket(DateTimeOffset Start, long Total, long Blocked, long Allowed);
 
-public sealed record TopItem(string Name, long Count);
+/// <param name="Names">For top clients: the device's names (local records, the router), if it has any.</param>
+public sealed record TopItem(string Name, long Count, IReadOnlyList<string>? Names = null);
 
 public sealed record CountByName(string Name, long Count);
 
@@ -64,6 +65,12 @@ public sealed class QueryLogStore(Database database, ConfigStore config)
         {
             sql.Append(" AND client = @client");
             parameters.Add("client", filter.Client.Trim());
+        }
+
+        if (filter.Clients is { } clients)
+        {
+            sql.Append(" AND client IN @clients");
+            parameters.Add("clients", clients);
         }
 
         if (!string.IsNullOrWhiteSpace(filter.Domain))

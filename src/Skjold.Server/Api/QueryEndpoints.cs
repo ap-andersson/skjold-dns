@@ -25,7 +25,7 @@ public static class QueryEndpoints
 
         app.MapGet("/api/querylog", async (
                 int? limit, long? before, string? client, string? domain, string? status, DateTimeOffset? from, DateTimeOffset? to,
-                QueryLogStore store, CancellationToken cancellationToken) =>
+                QueryLogStore store, ClientNames names, TimeProvider time, CancellationToken cancellationToken) =>
             {
                 QueryStatus[]? statuses = null;
                 if (!string.IsNullOrWhiteSpace(status))
@@ -37,12 +37,22 @@ public static class QueryEndpoints
                     statuses = parsed.Select(p => p!.Value).ToArray();
                 }
 
-                var page = await store.QueryAsync(new QueryLogFilter(limit ?? 100, before, client, domain, statuses, from, to), cancellationToken);
-                return Results.Ok(page);
+                // Not an address: find the devices whose name contains it.
+                IReadOnlyList<string>? clients = null;
+                if (!string.IsNullOrWhiteSpace(client) && !System.Net.IPAddress.TryParse(client.Trim(), out _))
+                {
+                    var known = await store.ClientNamesAsync(DateTimeOffset.UnixEpoch, time.GetUtcNow().AddMinutes(1), 10_000, cancellationToken);
+                    clients = await names.MatchingAsync(known, client.Trim(), cancellationToken);
+                    client = null;
+                }
+
+                var page = await store.QueryAsync(new QueryLogFilter(limit ?? 100, before, client, domain, statuses, from, to, clients), cancellationToken);
+                var found = await names.NamesAsync(page.Items.Select(i => i.Client), cancellationToken);
+                return Results.Ok(page with { Items = page.Items.Select(i => i with { ClientNames = found.GetValueOrDefault(i.Client) }).ToList() });
             })
             .Produces<QueryLogPage>().ProducesValidationProblem()
             .WithTags("Query log")
-            .WithSummary("Newest first. Page with ?before=<nextBefore>. status is a comma-separated list.");
+            .WithSummary("Newest first. Page with ?before=<nextBefore>. status is a comma-separated list. client is an address, or part of a device's name.");
 
         app.MapPost("/api/querylog/cleanup", async (LogCleanupInput input, ConfigStore config, QueryLogCleaner cleaner, CancellationToken cancellationToken) =>
             {
@@ -58,7 +68,7 @@ public static class QueryEndpoints
 
         stats.MapGet("/overview", async (
                 string? instance, int? hours, DateTimeOffset? from, DateTimeOffset? to, int? bucketSeconds, int? limit, bool? clientNames,
-                GroupStats group, TimeProvider time, CancellationToken ct) =>
+                GroupStats group, ClientNames names, TimeProvider time, CancellationToken ct) =>
             {
                 // Another instance asking for its part passes the exact window, so the buckets line up.
                 var window = from is { } f && to is { } t && f < t ? (From: f, To: t) : ApiExtensions.Window(time, hours);
@@ -74,13 +84,19 @@ public static class QueryEndpoints
                     bucket = (window.To - window.From) / 1000;
                 var top = Math.Clamp(limit ?? 10, 1, GroupStats.MergeTopLimit);
 
+                OverviewStats stats;
                 if (instance is null or "self" || (Guid.TryParse(instance, out var self) && self == group.SelfId))
-                    return Results.Ok(await group.LocalAsync(window.From, window.To, bucket, top, clientNames == true, ct));
-                if (instance == "all")
-                    return Results.Ok(await group.AllAsync(window.From, window.To, bucket, top, ct));
-                if (Guid.TryParse(instance, out var id) && group.IsMember(id))
-                    return Results.Ok(await group.MemberAsync(id, window.From, window.To, bucket, top, ct));
-                return ApiExtensions.ValidationError("instance", "Use self, all, or the id of an instance in the group");
+                    stats = await group.LocalAsync(window.From, window.To, bucket, top, clientNames == true, ct);
+                else if (instance == "all")
+                    stats = await group.AllAsync(window.From, window.To, bucket, top, ct);
+                else if (Guid.TryParse(instance, out var id) && group.IsMember(id))
+                    stats = await group.MemberAsync(id, window.From, window.To, bucket, top, ct);
+                else
+                    return ApiExtensions.ValidationError("instance", "Use self, all, or the id of an instance in the group");
+
+                // Names are looked up by the instance showing them (the instances share a network).
+                var found = await names.NamesAsync(stats.TopClients.Select(c => c.Name), ct);
+                return Results.Ok(stats with { TopClients = stats.TopClients.Select(c => c with { Names = found.GetValueOrDefault(c.Name) }).ToList() });
             })
             .Produces<OverviewStats>().ProducesValidationProblem()
             .WithSummary("Everything the overview shows, for this instance (default), another one by id, or all of them added up");

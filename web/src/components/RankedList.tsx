@@ -1,8 +1,10 @@
+import { ClientLabel } from "@/components/ClientLabel";
 import { Panel } from "@/components/Panel";
 import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export type RankedItem = { name: string; count: number };
+/** names: for devices, their names, shown with the address (name) underneath. */
+export type RankedItem = { name: string; count: number; names?: string[] | null };
 
 /** A ranked list with a thin proportional bar under each name. */
 export function RankedList({
@@ -28,9 +30,13 @@ export function RankedList({
         {items?.map((item) => (
           <li key={item.name} className="group">
             <div className="flex items-baseline justify-between gap-3 text-sm">
-              <span className="min-w-0 truncate" title={item.name}>
-                {item.name}
-              </span>
+              {item.names?.length ? (
+                <ClientLabel address={item.name} names={item.names} />
+              ) : (
+                <span className="min-w-0 truncate" title={item.name}>
+                  {item.name}
+                </span>
+              )}
               <span className="flex shrink-0 items-center gap-2 text-muted-foreground">
                 {action && (
                   <span className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
