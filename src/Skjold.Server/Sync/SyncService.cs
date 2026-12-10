@@ -38,7 +38,7 @@ public sealed class JoinException(string message, int statusCode) : Exception(me
 /// </summary>
 public sealed class SyncService(
     ConfigStore config, AuthStore auth, MemberStore members, QueryLogCleaner cleaner, IHttpClientFactory httpClientFactory, TimeProvider time,
-    CertificatePins pins, ServerCertificate certificate,
+    CertificatePins pins, ServerCertificate certificate, EventLog events,
     IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> jsonOptions, ILogger<SyncService> logger)
     : BackgroundService
 {
@@ -111,6 +111,7 @@ public sealed class SyncService(
                 {
                     var message = ex is OperationCanceledException ? "No heartbeat from the primary for 45 seconds" : CertificatePins.Describe(ex);
                     logger.LogWarning("Live sync with the primary {Url} stopped: {Message}", config.Local.PrimaryUrl, message);
+                    PrimaryUnreachable(message);
                     Status = Status with { LastAttempt = time.GetUtcNow(), LastError = message };
                 }
                 finally
@@ -171,6 +172,7 @@ public sealed class SyncService(
             using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             watchdog.CancelAfter(IdleTimeout);
             logger.LogInformation("Live sync with the primary {Url} connected", config.Local.PrimaryUrl);
+            PrimaryReachable();
 
             await foreach (var item in System.Net.ServerSentEvents.SseParser.Create(body).EnumerateAsync(watchdog.Token))
             {
@@ -269,6 +271,7 @@ public sealed class SyncService(
             if (response.StatusCode == HttpStatusCode.NotModified)
             {
                 Status = Status with { LastAttempt = now, LastSuccess = now, LastError = null, Removed = false };
+                PrimaryReachable();
                 return false;
             }
 
@@ -295,6 +298,7 @@ public sealed class SyncService(
                 LastAttempt = now, LastSuccess = now, LastChange = changed ? now : Status.LastChange, LastError = null, Removed = false,
                 PrimaryName = snapshot.InstanceName, PrimaryInstanceId = snapshot.InstanceId, PrimaryVersion = snapshot.Version,
             };
+            PrimaryReachable();
             return changed;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -304,6 +308,7 @@ public sealed class SyncService(
         catch (Exception ex)
         {
             logger.LogWarning("Sync from primary {Url} failed: {Message}", config.Local.PrimaryUrl, CertificatePins.Describe(ex));
+            PrimaryUnreachable(CertificatePins.Describe(ex));
             Status = Status with { LastAttempt = now, LastError = CertificatePins.Describe(ex) };
             return false;
         }
@@ -394,6 +399,7 @@ public sealed class SyncService(
                 var now = time.GetUtcNow();
                 Status = new SyncStatus(now, now, now, null, joined.Snapshot.InstanceName, joined.Snapshot.InstanceId, joined.Snapshot.Version);
                 logger.LogInformation("Joined the group of {Primary} at {Url}", joined.Snapshot.InstanceName, primaryUrl);
+                events.Info("Group", $"Joined the group of {joined.Snapshot.InstanceName} ({primaryUrl}). Settings, lists and the password now come from there.");
             }
         }
         finally
@@ -430,6 +436,8 @@ public sealed class SyncService(
             _stream?.Cancel();
             Status = new SyncStatus(null, null, null, null, null, null, null);
             logger.LogInformation("Left the group; this instance is now standalone");
+            PrimaryReachable();
+            events.Info("Group", told ? "Left the group; this instance is on its own now." : "Left the group; this instance is on its own now. The primary couldn't be told: remove this instance there.");
             return told;
         }
         finally
@@ -448,6 +456,28 @@ public sealed class SyncService(
         await config.ApplySnapshotAsync(snapshot);
         // A cleanup from the group runs before the change counts as applied here.
         await cleaner.RunPendingAsync();
+    }
+
+    /// <summary>How long the primary may be out of reach before the event log calls it an error (restarts take less).</summary>
+    public static readonly TimeSpan UnreachableAfter = TimeSpan.FromMinutes(2);
+    private const string UnreachableKey = "sync:primary-unreachable";
+    private DateTimeOffset? _failingSince;
+
+    private void PrimaryUnreachable(string message)
+    {
+        var now = time.GetUtcNow();
+        _failingSince ??= now;
+        if (now - _failingSince < UnreachableAfter)
+            return;
+        var name = Status.PrimaryName ?? config.Local.PrimaryUrl;
+        events.Ongoing(UnreachableKey, EventLevel.Error, "Group",
+            $"Can't reach the primary {name}: {message}. DNS keeps working with the last copy; changes made here fail until it's back.");
+    }
+
+    private void PrimaryReachable()
+    {
+        _failingSince = null;
+        events.Ended(UnreachableKey);
     }
 
     /// <summary>A request to the primary, authenticated with this instance's member credential.</summary>

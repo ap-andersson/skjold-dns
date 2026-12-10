@@ -18,7 +18,7 @@ public static class InstanceEndpoints
         group.MapGet("/instance", (ConfigStore config, SyncService sync) => ToResponse(config, sync))
             .WithSummary("This instance: name, role, sync state");
 
-        group.MapPut("/instance", async (InstanceInput input, ConfigStore config, SyncService sync) =>
+        group.MapPut("/instance", async (InstanceInput input, ConfigStore config, SyncService sync, EventLog events) =>
         {
             var errors = new Dictionary<string, string[]>();
             if (string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length > 64)
@@ -32,6 +32,7 @@ public static class InstanceEndpoints
             if (errors.Count > 0)
                 return Results.ValidationProblem(errors);
 
+            var before = config.Local;
             await config.UpdateLocalAsync(config.Local with
             {
                 Name = input.Name.Trim(),
@@ -39,6 +40,9 @@ public static class InstanceEndpoints
                 QueryLogRetentionDays = input.QueryLogRetentionDays,
                 MaxConcurrentQueries = input.MaxConcurrentQueries ?? config.Local.MaxConcurrentQueries,
             });
+            var changed = SettingsChanges.Describe(before, config.Local);
+            if (changed.Count > 0)
+                events.Info("Settings", $"This instance's settings changed: {string.Join(", ", changed)}.");
             return Results.Ok(ToResponse(config, sync));
         }).Produces<InstanceResponse>().ProducesValidationProblem().WithSummary("Change this instance's own settings");
 
@@ -175,11 +179,14 @@ public static class InstanceEndpoints
             // An instance that joins gets the password hash, the API keys and a member credential, so this needs a login.
             .WithSummary("Make a one-time join code (valid 10 minutes) for adding an instance. Needs a login; API keys can't.");
 
-        group.MapDelete("/instances/{id:guid}", async (Guid id, MemberStore members, SyncHub hub) =>
+        group.MapDelete("/instances/{id:guid}", async (Guid id, MemberStore members, SyncHub hub, EventLog events) =>
         {
+            var name = members.Members.FirstOrDefault(m => m.InstanceId == id)?.Name;
             if (!await members.RemoveAsync(id))
                 return Results.NotFound();
             hub.Forget(id);
+            events.Ended(GroupKeeper.OfflineKey(id));
+            events.Info("Group", $"{name} was removed from the group. DNS on it keeps running with its last copy.");
             return Results.NoContent();
         }).RequireAuthorization(AuthSetup.SessionOnlyPolicy).GroupWrite()
             .WithSummary("Remove an instance from the group. Its credential stops working; DNS on it keeps running with its last copy. Needs a login; API keys can't.");
@@ -187,7 +194,7 @@ public static class InstanceEndpoints
         var syncGroup = app.MapGroup("/api/sync").WithTags("Sync");
 
         syncGroup.MapPost("/join", async (JoinRequest request, HttpContext http, ConfigStore config, SyncHub hub,
-            MemberStore members, JoinCodes codes, LoginThrottle throttle) =>
+            MemberStore members, JoinCodes codes, LoginThrottle throttle, EventLog events) =>
         {
             var address = http.Connection.RemoteIpAddress;
             if (throttle.RetryAfter(address) is not null)
@@ -206,6 +213,7 @@ public static class InstanceEndpoints
             var url = ApiExtensions.IsHttpUrl(request.Url) ? request.Url!.TrimEnd('/') : null;
             await members.EnsureSelfAsync();
             var credential = await members.AddAsync(request.InstanceId, name, url, request.Fingerprint);
+            events.Info("Group", $"{name} joined the group{(url is null ? "" : $" ({url})")}.");
             var snapshot = hub.Snapshot();
             hub.Applied(request.InstanceId, snapshot.Version);
             return Results.Ok(new JoinResponse(credential, snapshot));
@@ -303,11 +311,14 @@ public static class InstanceEndpoints
             return Results.NoContent();
         }).WithSummary("Used by members: the config version they now run");
 
-        memberOnly.MapDelete("/membership", async (HttpContext http, MemberStore members, SyncHub hub) =>
+        memberOnly.MapDelete("/membership", async (HttpContext http, MemberStore members, SyncHub hub, EventLog events) =>
         {
             var id = Guid.Parse(http.User.FindFirstValue(SkjoldClaims.InstanceId)!);
+            var name = members.Members.FirstOrDefault(m => m.InstanceId == id)?.Name;
             await members.RemoveAsync(id);
             hub.Forget(id);
+            events.Ended(GroupKeeper.OfflineKey(id));
+            events.Info("Group", $"{name} left the group.");
             return Results.NoContent();
         }).WithSummary("Used by a member that leaves the group");
     }

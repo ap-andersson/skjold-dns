@@ -1,5 +1,6 @@
 using Skjold.Dns.Upstream;
 using Skjold.Server.Data;
+using Skjold.Server.Services;
 
 namespace Skjold.Server.Api;
 
@@ -11,7 +12,7 @@ public static class SettingsEndpoints
 
         group.MapGet("/", (ConfigStore config) => config.Settings).WithSummary("DNS and blocking settings (shared by all instances)");
 
-        group.MapPut("/", async (SyncedSettings settings, ConfigStore config) =>
+        group.MapPut("/", async (SyncedSettings settings, ConfigStore config, EventLog events) =>
         {
             var errors = new Dictionary<string, string[]>();
             var upstreams = settings.Upstreams.Select(u => u.Trim()).Where(u => u.Length > 0).ToArray();
@@ -37,7 +38,11 @@ public static class SettingsEndpoints
             if (errors.Count > 0)
                 return Results.ValidationProblem(errors);
 
+            var before = config.Settings;
             await config.UpdateSettingsAsync(settings with { Upstreams = upstreams });
+            var changed = SettingsChanges.Describe(before, config.Settings);
+            if (changed.Count > 0)
+                events.Info("Settings", $"Settings changed: {string.Join(", ", changed)}.");
             return Results.Ok(config.Settings);
         }).GroupWrite().Produces<SyncedSettings>().ProducesValidationProblem().WithSummary("Replace the settings");
     }

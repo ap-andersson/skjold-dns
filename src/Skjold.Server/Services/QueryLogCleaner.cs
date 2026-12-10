@@ -7,7 +7,7 @@ namespace Skjold.Server.Services;
 /// Runs the query log cleanups asked for anywhere in the group on this instance's own log, once each.
 /// Freed space is overwritten (secure_delete) and the WAL truncated, so removed data doesn't linger in the file.
 /// </summary>
-public sealed class QueryLogCleaner(Database database, ConfigStore config, ILogger<QueryLogCleaner> logger) : IHostedService
+public sealed class QueryLogCleaner(Database database, ConfigStore config, ILogger<QueryLogCleaner> logger, EventLog events) : IHostedService
 {
     private const int Chunk = 50_000;
 
@@ -44,6 +44,7 @@ public sealed class QueryLogCleaner(Database database, ConfigStore config, ILogg
         catch (Exception ex)
         {
             logger.LogError(ex, "Query log cleanup failed");
+            events.Error("Storage", $"Removing entries from the query log failed ({ex.Message}).");
         }
     }
 

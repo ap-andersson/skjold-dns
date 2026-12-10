@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Threading.Channels;
@@ -22,15 +23,20 @@ public sealed class AdlistUpdater : BackgroundService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly TimeProvider _time;
     private readonly ILogger<AdlistUpdater> _logger;
+    private readonly EventLog _events;
     private readonly bool _autoUpdate;
+    /// <summary>Downloads that failed in a row, per list. From <see cref="FailuresBeforeError"/> on, it's an error.</summary>
+    private readonly ConcurrentDictionary<long, int> _failures = new();
+    public const int FailuresBeforeError = 3;
     private readonly Channel<long?> _requests = Channel.CreateUnbounded<long?>();
     // One update run at a time: the scheduler and the API may both ask for one.
     private readonly SemaphoreSlim _updateLock = new(1, 1);
 
     public AdlistUpdater(
         ConfigStore config, AdlistFiles files, FilterService filter, IHttpClientFactory httpClientFactory,
-        TimeProvider time, IOptions<SkjoldOptions> options, ILogger<AdlistUpdater> logger)
+        TimeProvider time, IOptions<SkjoldOptions> options, ILogger<AdlistUpdater> logger, EventLog events)
     {
+        _events = events;
         _config = config;
         _files = files;
         _filter = filter;
@@ -58,11 +64,17 @@ public sealed class AdlistUpdater : BackgroundService
         IsUpdating = true;
         try
         {
-            var changed = false;
+            var downloaded = new List<string>();
             foreach (var adlist in targets)
-                changed |= await DownloadAsync(adlist, cancellationToken);
-            if (changed)
+                if (await DownloadAsync(adlist, cancellationToken))
+                    downloaded.Add(NameOf(adlist));
+            if (downloaded.Count > 0)
+            {
                 await _filter.RebuildAsync(cancellationToken);
+                _events.Info("Lists", downloaded.Count == 1
+                    ? $"Downloaded a new version of {downloaded[0]}."
+                    : $"Downloaded new versions of {downloaded.Count} lists: {string.Join(", ", downloaded)}.");
+            }
         }
         finally
         {
@@ -117,6 +129,7 @@ public sealed class AdlistUpdater : BackgroundService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Adlist update failed");
+                _events.Error("Lists", $"Updating the lists failed unexpectedly: {ex.Message}");
             }
         }
     }
@@ -178,6 +191,7 @@ public sealed class AdlistUpdater : BackgroundService
             if (response.StatusCode == HttpStatusCode.NotModified)
             {
                 await _config.SetAdlistStateAsync(state with { Status = AdlistUpdateStatus.NotModified, Message = null, LastSuccess = now });
+                Succeeded(adlist);
                 return false;
             }
 
@@ -211,6 +225,7 @@ public sealed class AdlistUpdater : BackgroundService
                 LastModified = response.Content.Headers.LastModified?.ToString("R"),
             });
             _logger.LogInformation("Downloaded adlist {Id} from {Url}", adlist.Id, adlist.Url);
+            Succeeded(adlist);
             return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -222,7 +237,30 @@ public sealed class AdlistUpdater : BackgroundService
             _logger.LogWarning("Failed to download adlist {Id} from {Url}: {Message}", adlist.Id, adlist.Url, ex.Message);
             File.Delete(temp);
             await _config.SetAdlistStateAsync(state with { Status = AdlistUpdateStatus.Error, Message = ex.Message });
+            Failed(adlist, ex.Message, File.Exists(path));
             return false;
         }
+    }
+
+    private static string NameOf(Adlist adlist) => string.IsNullOrWhiteSpace(adlist.Name) ? adlist.Url : adlist.Name;
+
+    private static string FailingKey(long id) => $"list-failing:{id}";
+
+    /// <summary>One failure is a warning; failing <see cref="FailuresBeforeError"/> times in a row is an error until it works.</summary>
+    private void Failed(Adlist adlist, string message, bool hasCopy)
+    {
+        var count = _failures.AddOrUpdate(adlist.Id, 1, (_, n) => n + 1);
+        var copy = hasCopy ? "Its last downloaded copy is still used." : "It blocks nothing until a download works.";
+        if (count >= FailuresBeforeError)
+            _events.Ongoing(FailingKey(adlist.Id), EventLevel.Error, "Lists",
+                $"The list {NameOf(adlist)} has failed to download {count} times in a row ({message}). {copy} Check its address under Lists.");
+        else
+            _events.Warning("Lists", $"Couldn't download the list {NameOf(adlist)} ({message}). {copy}");
+    }
+
+    private void Succeeded(Adlist adlist)
+    {
+        if (_failures.TryRemove(adlist.Id, out _))
+            _events.Ended(FailingKey(adlist.Id));
     }
 }

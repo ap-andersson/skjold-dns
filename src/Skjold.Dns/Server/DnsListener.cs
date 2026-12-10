@@ -18,6 +18,9 @@ public sealed record DnsListenerOptions
     /// applies right away. When full, new UDP queries are dropped and TCP queries get SERVFAIL.
     /// </summary>
     public Func<int> MaxConcurrentQueries { get; init; } = () => DnsSettings.DefaultMaxConcurrentQueries;
+
+    /// <summary>Told when a query finds no room.</summary>
+    public IDnsEvents Events { get; init; } = NoDnsEvents.Instance;
     public TimeSpan TcpIdleTimeout { get; init; } = TimeSpan.FromSeconds(10);
     public int MaxQueriesPerTcpConnection { get; init; } = 100;
 }
@@ -95,6 +98,7 @@ public sealed class DnsListener(IDnsRequestHandler handler, DnsListenerOptions o
             {
                 ArrayPool<byte>.Shared.Return(buffer);
                 _logger.LogWarning("Dropping UDP query: too many queries in flight");
+                options.Events.ListenerFull();
                 continue;
             }
 
@@ -170,6 +174,7 @@ public sealed class DnsListener(IDnsRequestHandler handler, DnsListenerOptions o
                 if (!TryEnter())
                 {
                     _logger.LogWarning("Answering TCP query with SERVFAIL: too many queries in flight");
+                    options.Events.ListenerFull();
                     response = DnsResponseBuilder.Error(request, DnsRCode.ServFail) is { Length: > 0 } busy ? busy : null;
                 }
                 else

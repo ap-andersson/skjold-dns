@@ -10,6 +10,7 @@ import { LocalDnsPage } from "@/pages/LocalDnsPage";
 import { DomainsPage } from "@/pages/DomainsPage";
 import { InstancesPage } from "@/pages/InstancesPage";
 import { ListsPage } from "@/pages/ListsPage";
+import { LogPage } from "@/pages/LogPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { QueriesPage } from "@/pages/QueriesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
@@ -33,6 +34,7 @@ const router = createBrowserRouter([
       { path: "domains", element: <DomainsPage /> },
       { path: "local-dns", element: <LocalDnsPage /> },
       { path: "instances", element: <InstancesPage /> },
+      { path: "log", element: <LogPage /> },
       { path: "settings", element: <SettingsPage /> },
     ],
   },

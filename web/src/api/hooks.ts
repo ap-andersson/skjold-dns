@@ -1,6 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { api, call, describePropagation, takePropagation } from "./client";
+import { api, call, describePropagation, takePropagation, type Schemas } from "./client";
 
 const REFRESH_MS = 10_000;
 
@@ -127,4 +128,51 @@ export function useAction<TInput, TResult>(
     onError: (error) => toast.error(error.message),
     onSettled: () => client.invalidateQueries(),
   });
+}
+
+const EVENTS_PAGE = 100;
+
+/** The event log, newest first, a page at a time. instance: "self", "all", or another instance's id. */
+export function useEvents(instance: string, level: Schemas["EventLevel"]) {
+  return useInfiniteQuery({
+    queryKey: ["events", instance, level] as const,
+    queryFn: ({ pageParam }) =>
+      call(api.GET("/api/events", { params: { query: { instance, level, before: pageParam, limit: EVENTS_PAGE } } })),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) =>
+      last.items.length < EVENTS_PAGE ? undefined : new Date(last.items[last.items.length - 1].startedAt).getTime(),
+    refetchInterval: REFRESH_MS,
+  });
+}
+
+// When the Log page was last looked at, per browser. Newer warnings and errors put a dot on the menu.
+const LOG_SEEN_KEY = "skjold:log-seen";
+const logSeenListeners = new Set<() => void>();
+
+export function markLogSeen() {
+  localStorage.setItem(LOG_SEEN_KEY, String(Date.now()));
+  logSeenListeners.forEach((listener) => listener());
+}
+
+function useLogSeen() {
+  return useSyncExternalStore(
+    (listener) => {
+      logSeenListeners.add(listener);
+      return () => logSeenListeners.delete(listener);
+    },
+    () => Number(localStorage.getItem(LOG_SEEN_KEY) ?? 0),
+  );
+}
+
+/** True when any instance has a warning or error newer than the last look at the Log page. */
+export function useLogNeedsAttention() {
+  const seen = useLogSeen();
+  const { data } = useQuery({
+    queryKey: ["events", "attention"] as const,
+    queryFn: () => call(api.GET("/api/events", { params: { query: { instance: "all", level: "Warning", limit: 1 } } })),
+    refetchInterval: 30_000,
+  });
+  if (!data) return false;
+  const newest = Math.max(0, ...[...data.items, ...data.ongoing].map((e) => new Date(e.startedAt).getTime()));
+  return newest > seen;
 }

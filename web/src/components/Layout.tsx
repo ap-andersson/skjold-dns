@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
 import { NavLink, Outlet } from "react-router";
 import { api } from "@/api/client";
-import { keys, useInstance, useStatus } from "@/api/hooks";
+import { keys, useInstance, useLogNeedsAttention, useStatus } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { BlockingSwitch } from "@/components/BlockingSwitch";
 import { Logo } from "@/components/Logo";
@@ -16,11 +16,13 @@ const NAV = [
   { to: "/domains", label: "Your domains" },
   { to: "/local-dns", label: "Local DNS" },
   { to: "/instances", label: "Instances" },
+  { to: "/log", label: "Log" },
   { to: "/settings", label: "Settings" },
 ];
 
 export function Layout() {
   const { data: status, error } = useStatus();
+  const logNeedsAttention = useLogNeedsAttention();
   const isReplica = status?.instance.role === "Replica";
 
   return (
@@ -57,6 +59,13 @@ export function Layout() {
                 }
               >
                 {item.label}
+                {item.to === "/log" && logNeedsAttention && (
+                  <span
+                    className="ml-1.5 inline-block size-2 rounded-full bg-blocked align-middle"
+                    title="New warnings or errors"
+                    aria-label="(new warnings or errors)"
+                  />
+                )}
               </NavLink>
             ))}
           </nav>
@@ -87,8 +96,11 @@ function LogOutButton() {
       title="Log out"
       onClick={async () => {
         await api.POST("/api/auth/logout");
-        client.clear();
-        void client.invalidateQueries({ queryKey: keys.auth });
+        // Tell the login gate first (clearing the cache alone leaves it showing its last answer), then drop
+        // everything else the session loaded, and ask the server to confirm.
+        client.setQueryData(keys.auth, (state) => (state ? { ...state, authenticated: false } : state));
+        client.removeQueries({ predicate: (query) => query.queryKey.join("/") !== keys.auth.join("/") });
+        void client.invalidateQueries({ queryKey: keys.auth, exact: true });
       }}
     >
       <LogOut />

@@ -85,6 +85,33 @@ public sealed class UpstreamHealthTests
     }
 
     [Fact]
+    public void An_upstream_is_reported_after_failing_twice_in_a_row_and_when_it_is_back()
+    {
+        var events = new RecordingEvents();
+        var health = new UpstreamHealth(_time, events: events);
+
+        health.Failed(A, "no answer"); // one lost packet: not worth telling anyone
+        Assert.Empty(events.Seen);
+        health.Answered(A, TimeSpan.FromMilliseconds(5));
+        health.Failed(A, "no answer");
+        Assert.Empty(events.Seen);
+        health.Failed(A, "no answer");
+        Assert.Equal(["down 192.0.2.1 2"], events.Seen);
+
+        health.Answered(A, TimeSpan.FromMilliseconds(5));
+        Assert.Equal(["down 192.0.2.1 2", "back 192.0.2.1"], events.Seen);
+    }
+
+    private sealed class RecordingEvents : IDnsEvents
+    {
+        public List<string> Seen { get; } = [];
+        public void UpstreamDown(UpstreamServer server, string reason, int failuresInARow) => Seen.Add($"down {server} {failuresInARow}");
+        public void UpstreamBack(UpstreamServer server) => Seen.Add($"back {server}");
+        public void ClientRateLimited(string client, string reason) => Seen.Add($"limited {client}");
+        public void ListenerFull() => Seen.Add("full");
+    }
+
+    [Fact]
     public async Task A_silent_upstream_costs_one_timeout_then_is_skipped()
     {
         await using var working = new DnsListener(new Answerer(), new DnsListenerOptions { Address = IPAddress.Loopback, Port = 0 });

@@ -9,7 +9,7 @@ namespace Skjold.Server.Services;
 /// Receives log entries from the DNS hot path through a bounded channel (never blocks; drops when
 /// the disk can't keep up) and writes them to SQLite in batches. Also enforces retention.
 /// </summary>
-public sealed class QueryLogWriter(Database database, ConfigStore config, TimeProvider time, ILogger<QueryLogWriter> logger)
+public sealed class QueryLogWriter(Database database, ConfigStore config, TimeProvider time, ILogger<QueryLogWriter> logger, EventLog events)
     : BackgroundService, IQueryLogSink
 {
     private const int MaxBatch = 5000;
@@ -100,12 +100,17 @@ public sealed class QueryLogWriter(Database database, ConfigStore config, TimePr
                 }),
                 transaction);
             await transaction.CommitAsync();
+            events.Ended(WriteFailingKey);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to write {Count} query log entries", batch.Count);
+            events.Ongoing(WriteFailingKey, EventLevel.Error, "Storage",
+                $"The query log can't be written ({ex.Message}). Questions are still answered, but not logged. Is the disk full?");
         }
     }
+
+    private const string WriteFailingKey = "storage:querylog";
 
     /// <summary>Sources whose name is the domain itself.</summary>
     public static bool NamesDomain(Skjold.Dns.Filtering.FilterSource source) =>

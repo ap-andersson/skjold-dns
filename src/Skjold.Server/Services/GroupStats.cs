@@ -1,5 +1,3 @@
-using System.Net;
-using Microsoft.Extensions.Options;
 using Skjold.Server.Data;
 using Skjold.Server.Sync;
 
@@ -22,16 +20,13 @@ public sealed record OverviewStats(
 
 /// <summary>
 /// Stats for this instance, another one, or the whole group. Each instance keeps its own query log;
-/// other instances are asked over HTTP with this instance's member credential, and the answers are added up.
+/// other instances are asked with this instance's member credential (<see cref="GroupFetch"/>), and the answers are added up.
 /// </summary>
-public sealed class GroupStats(
-    QueryLogStore store, ConfigStore config, MemberStore members, SyncService sync, IHttpClientFactory httpClientFactory,
-    IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> jsonOptions, ILogger<GroupStats> logger)
+public sealed class GroupStats(QueryLogStore store, ConfigStore config, MemberStore members, GroupFetch fetch)
 {
     /// <summary>How many entries of each top list are fetched per instance before adding up; exact unless a list is very long.</summary>
     public const int MergeTopLimit = 100;
     private const int ClientNamesLimit = 10_000;
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(4);
 
     public Guid SelfId => config.InstanceId;
 
@@ -143,44 +138,11 @@ public sealed class GroupStats(
         return new OverviewStats(new StatsSummary(from, to, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), timeline, [], [], [], [], [], []);
     }
 
-    private async Task<(OverviewStats? Stats, string? Error)> FetchAsync(
+    private Task<(OverviewStats? Value, string? Error)> FetchAsync(
         Member member, DateTimeOffset from, DateTimeOffset to, TimeSpan bucket, int topLimit, bool withClientNames, CancellationToken ct)
     {
-        if (member.Url is null)
-            return (null, "Its address isn't known");
-        if (config.MemberCredential is null)
-            return (null, "This instance has no group credential");
-
         var query = $"instance=self&from={Uri.EscapeDataString(from.ToString("O"))}&to={Uri.EscapeDataString(to.ToString("O"))}" +
                     $"&bucketSeconds={(long)bucket.TotalSeconds}&limit={topLimit}&clientNames={(withClientNames ? "true" : "false")}";
-        using var request = sync.MemberRequest(member.Url, HttpMethod.Get, $"api/stats/overview?{query}");
-
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(RequestTimeout);
-        try
-        {
-            using var response = await httpClientFactory.CreateClient(SyncService.HttpClientName).SendAsync(request, timeout.Token);
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                return (null, "It doesn't accept this instance (removed from the group?)");
-            if (response.StatusCode == HttpStatusCode.NotFound)
-                return (null, "It runs an older version without combined stats");
-            if (!response.IsSuccessStatusCode)
-                return (null, $"It answered {(int)response.StatusCode}");
-            var stats = await response.Content.ReadFromJsonAsync<OverviewStats>(jsonOptions.Value.SerializerOptions, timeout.Token);
-            return stats is null ? (null, "It sent an empty answer") : (stats, null);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return (null, "It didn't answer in time");
-        }
-        catch (HttpRequestException e)
-        {
-            logger.LogDebug(e, "Stats from {Member} failed", member.Name);
-            return (null, CertificatePins.IsRefusedCertificate(e) ? "Its certificate isn't the one the group knows" : "Can't reach it");
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return (null, "It sent an answer this instance doesn't understand");
-        }
+        return fetch.GetAsync<OverviewStats>(member, $"api/stats/overview?{query}", "combined stats", ct);
     }
 }

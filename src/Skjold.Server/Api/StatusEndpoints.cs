@@ -13,7 +13,7 @@ public static class StatusEndpoints
 {
     private static readonly DateTimeOffset StartedAt = DateTimeOffset.UtcNow;
 
-    private static readonly string AppVersion =
+    public static readonly string AppVersion =
         typeof(StatusEndpoints).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
         ?? "0.0.0";
 
@@ -55,16 +55,24 @@ public static class StatusEndpoints
         group.MapGet("/upstreams", (UpstreamHealth health, IDnsSettingsProvider settings) => health.Status(settings.Current.Upstreams))
             .WithSummary("How each upstream answers this instance: up, down (skipped for now) or not asked yet, with its average response time");
 
-        group.MapPost("/blocking", async (BlockingRequest request, ConfigStore config, TimeProvider time) =>
+        group.MapPost("/blocking", async (BlockingRequest request, ConfigStore config, TimeProvider time, EventLog events) =>
         {
             if (request.DurationSeconds is <= 0)
                 return ApiExtensions.ValidationError("durationSeconds", "Must be positive");
             var until = !request.Enabled && request.DurationSeconds is { } seconds ? time.GetUtcNow().AddSeconds(seconds) : (DateTimeOffset?)null;
             await config.UpdateSettingsAsync(config.Settings with { BlockingEnabled = request.Enabled, BlockingDisabledUntil = until });
+            events.Info("Blocking", request.Enabled
+                ? "Blocking turned on."
+                : request.DurationSeconds is { } pause
+                    ? $"Blocking paused for {Duration(TimeSpan.FromSeconds(pause))} on every instance."
+                    : "Blocking turned off on every instance until it's turned back on.");
             var settings = config.Settings;
             return Results.Ok(new BlockingStatus(settings.IsBlockingActive(time.GetUtcNow()), settings.BlockingEnabled, settings.BlockingDisabledUntil));
         }).GroupWrite().Produces<BlockingStatus>().WithSummary("Enable or disable blocking, optionally for a limited time");
     }
+
+    private static string Duration(TimeSpan span) =>
+        span.TotalHours >= 1 ? $"{span.TotalHours:0.#} hours" : span.TotalMinutes >= 1 ? $"{span.TotalMinutes:0.#} minutes" : $"{span.TotalSeconds:0} seconds";
 
     private static CacheStatus CacheStatusOf(DnsCache cache, SyncedSettings settings)
     {

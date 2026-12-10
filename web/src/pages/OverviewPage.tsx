@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { useInstances, useOverview, useSettings, useStatus } from "@/api/hooks";
+import { useOverview, useSettings, useStatus } from "@/api/hooks";
+import { InstancePicker } from "@/components/InstancePicker";
+import { MissingSources } from "@/components/MissingSources";
+import { useInstanceChoice } from "@/lib/instanceChoice";
 import { PageHeader } from "@/components/Layout";
 import { Panel } from "@/components/Panel";
 import { RankedList } from "@/components/RankedList";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatNumber, formatPercent } from "@/lib/format";
@@ -35,24 +35,11 @@ export function OverviewPage() {
   const range = RANGES.find((r) => r.hours === hours)!;
   const { data: status } = useStatus();
   // Which instance's numbers: this one (the default), another one, or all added up. Kept in the URL.
-  const [params, setParams] = useSearchParams();
-  const { data: instances } = useInstances();
-  const others = instances?.members ?? [];
-  const requested = params.get("instance") ?? "self";
-  const instance = requested === "all" || others.some((m) => m.instanceId === requested) ? requested : "self";
-  const setInstance = (value: string) =>
-    setParams(
-      (p) => {
-        if (value === "self") p.delete("instance");
-        else p.set("instance", value);
-        return p;
-      },
-      { replace: true },
-    );
+  const choice = useInstanceChoice();
+  const { instance } = choice;
   const { data: overview } = useOverview(hours, instance);
   const summary = overview?.summary;
   const timeline = overview?.timeline;
-  const missing = overview?.sources.filter((s) => !s.included) ?? [];
   // Lists the privacy setting keeps empty aren't shown (Settings → Privacy).
   const { data: settings } = useSettings();
   const privacy = settings?.queryLogPrivacy ?? "Everything";
@@ -73,22 +60,7 @@ export function OverviewPage() {
     <div className="space-y-5">
       <section>
         <PageHeader title="Overview">
-          {others.length > 0 && (
-            <Select value={instance} onValueChange={setInstance}>
-              <SelectTrigger aria-label="Instance" className="min-w-44 bg-card">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="self">{instances?.self.name ?? "This instance"} (this one)</SelectItem>
-                {others.map((m) => (
-                  <SelectItem key={m.instanceId} value={m.instanceId}>
-                    {m.name}
-                  </SelectItem>
-                ))}
-                <SelectItem value="all">All instances</SelectItem>
-              </SelectContent>
-            </Select>
-          )}
+          <InstancePicker choice={choice} />
           <div role="group" aria-label="Time range" className="flex rounded-md border bg-card p-0.5">
             {RANGES.map((r) => (
               <button
@@ -109,17 +81,7 @@ export function OverviewPage() {
           </div>
         </PageHeader>
 
-        {missing.length > 0 && (
-          <Alert className="mb-5">
-            <AlertDescription>
-              {missing.map((s) => (
-                <span key={s.id} className="block">
-                  <span className="font-medium text-foreground">{s.name}</span> isn't included: {s.error}.
-                </span>
-              ))}
-            </AlertDescription>
-          </Alert>
-        )}
+        <MissingSources sources={overview?.sources} />
 
         <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 lg:gap-5">
           <Stat

@@ -238,6 +238,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What happened: starts, changes, and problems with when they began and ended. For this instance (default), another one by id, or all of them together. level leaves out lower levels. */
+        get: {
+            parameters: {
+                query?: {
+                    instance?: string;
+                    level?: components["schemas"]["EventLevel"];
+                    before?: number;
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["EventsResponse"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/state": {
         parameters: {
             query?: never;
@@ -2267,6 +2317,32 @@ export interface components {
         };
         /** @enum {unknown} */
         DnsProtocol: "Udp" | "Tcp";
+        EventItem: {
+            /** Format: int64 */
+            id: number;
+            /** Format: uuid */
+            instanceId: string;
+            instanceName: string;
+            level: components["schemas"]["EventLevel"];
+            category: string;
+            message: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            endedAt: null | string;
+            /** Format: date-time */
+            lastAt: string;
+            /** Format: int32 */
+            count: number;
+            ongoing: boolean;
+        };
+        /** @enum {unknown} */
+        EventLevel: "Info" | "Warning" | "Error";
+        EventsResponse: {
+            items: components["schemas"]["EventItem"][];
+            ongoing: components["schemas"]["EventItem"][];
+            sources: components["schemas"]["OverviewSource"][];
+        };
         /** @enum {unknown} */
         FilterAction: "None" | "Allowed" | "Blocked";
         /** @enum {unknown} */

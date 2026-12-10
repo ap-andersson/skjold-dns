@@ -1,8 +1,9 @@
 using System.Security.Claims;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication;
 using Skjold.Server.Auth;
 using Skjold.Server.Data;
+using Skjold.Server.Services;
 
 namespace Skjold.Server.Api;
 
@@ -85,7 +86,7 @@ public static class AuthEndpoints
             return Results.NoContent();
         }).AllowAnonymous().WithSummary("End this session");
 
-        group.MapPut("/password", async (ChangePasswordRequest request, HttpContext http, AuthStore store) =>
+        group.MapPut("/password", async (ChangePasswordRequest request, HttpContext http, AuthStore store, EventLog events) =>
         {
             if (!store.VerifyPassword(request.CurrentPassword ?? ""))
                 return ApiExtensions.ValidationError("currentPassword", "That isn't the current password");
@@ -95,6 +96,7 @@ public static class AuthEndpoints
             await store.SetPasswordAsync(request.NewPassword!);
             // Other sessions end (their stamp no longer matches); keep this one going.
             await SignInAsync(http, AuthSetup.SessionPrincipal(store.Stamp));
+            events.Info("Login", "The admin password was changed. Other sessions were logged out.");
             return Results.NoContent();
         }).RequireAuthorization(AuthSetup.SessionOnlyPolicy).GroupWrite().ProducesValidationProblem()
             .WithSummary("Change the admin password (for the whole group). Ends every other session.");
@@ -103,18 +105,25 @@ public static class AuthEndpoints
 
         keys.MapGet("/", (AuthStore store) => store.Keys).WithSummary("API keys (only through a logged-in session)");
 
-        keys.MapPost("/", async (ApiKeyInput input, AuthStore store) =>
+        keys.MapPost("/", async (ApiKeyInput input, AuthStore store, EventLog events) =>
         {
             var name = input.Name?.Trim() ?? "";
             if (name.Length is 0 or > 64)
                 return ApiExtensions.ValidationError("name", "Give the key a name (at most 64 characters)");
             var (secret, info) = await store.CreateKeyAsync(name, input.Access);
+            events.Info("Login", $"API key \"{name}\" created ({(input.Access == ApiKeyAccess.Read ? "read only" : "full access")}).");
             return Results.Created($"/api/auth/keys/{info.Id}", new CreatedApiKey(secret, info));
         }).GroupWrite().Produces<CreatedApiKey>(StatusCodes.Status201Created).ProducesValidationProblem()
             .WithSummary("Create an API key. The key is returned once; only a hash is kept.");
 
-        keys.MapDelete("/{id}", async (string id, AuthStore store) =>
-            await store.DeleteKeyAsync(id) ? Results.NoContent() : Results.NotFound())
+        keys.MapDelete("/{id}", async (string id, AuthStore store, EventLog events) =>
+        {
+            var name = store.Keys.FirstOrDefault(k => k.Id == id)?.Name;
+            if (!await store.DeleteKeyAsync(id))
+                return Results.NotFound();
+            events.Info("Login", $"API key \"{name}\" revoked.");
+            return Results.NoContent();
+        })
             .GroupWrite().WithSummary("Revoke an API key");
     }
 

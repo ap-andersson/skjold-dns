@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using Microsoft.Extensions.Options;
 using Skjold.Server.Data;
+using Skjold.Server.Services;
 
 namespace Skjold.Server.Sync;
 
@@ -36,8 +37,12 @@ public sealed class PromoteException(string message) : Exception(message);
 /// </summary>
 public sealed class GroupKeeper(
     ConfigStore config, MemberStore members, SyncHub hub, SyncService sync, IHttpClientFactory httpClientFactory, TimeProvider time,
-    IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> jsonOptions, ILogger<GroupKeeper> logger) : BackgroundService
+    IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> jsonOptions, ILogger<GroupKeeper> logger, EventLog events) : BackgroundService
 {
+    /// <summary>How long a member may be out of touch before the log says it's offline (restarts take less).</summary>
+    public static readonly TimeSpan OfflineAfter = TimeSpan.FromMinutes(2);
+    private readonly DateTimeOffset _started = time.GetUtcNow();
+
     public static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan FollowTimeout = TimeSpan.FromSeconds(4);
 
@@ -50,6 +55,7 @@ public sealed class GroupKeeper(
         {
             try
             {
+                ReportOfflineMembers();
                 await CheckMembersAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -73,6 +79,29 @@ public sealed class GroupKeeper(
     }
 
     /// <summary>
+    /// On a primary: a member that hasn't been in touch for <see cref="OfflineAfter"/> is a warning in the event log
+    /// until it's back. Elsewhere there's nothing to report.
+    /// </summary>
+    public void ReportOfflineMembers()
+    {
+        var now = time.GetUtcNow();
+        var primary = config.Local.Role == InstanceRole.Primary && config.Superseded is null;
+        foreach (var member in members.Members)
+        {
+            var key = OfflineKey(member.InstanceId);
+            var seen = hub.Get(member.InstanceId);
+            var lastContact = seen?.Connected == true ? now : seen?.LastSeen ?? _started;
+            if (!primary || now - lastContact < OfflineAfter)
+                events.Ended(key);
+            else if (!events.IsOngoing(key))
+                events.Ongoing(key, EventLevel.Warning, "Group",
+                    $"{member.Name} doesn't sync with this primary. DNS on it keeps working with its last copy; it catches up when it's back.");
+        }
+    }
+
+    public static string OfflineKey(Guid id) => $"member-offline:{id}";
+
+    /// <summary>
     /// On a primary: tells members that aren't connected to follow it. Learns about a newer primary from their
     /// answers. Returns the number of members asked.
     /// </summary>
@@ -94,6 +123,7 @@ public sealed class GroupKeeper(
                 && ConfigStore.Outranks(newer.Term, newer.Id, config.Term, config.InstanceId) && config.Superseded is null)
             {
                 logger.LogWarning("{Name} became the primary while this instance was away. Waiting for the user to rejoin.", newer.Name);
+                events.Warning("Group", $"{newer.Name} became the primary while this instance was away. Open Instances to join it again.");
                 await config.SetSupersededAsync(new SupersededInfo(newer.Id, newer.Name, newer.Url, newer.Term, time.GetUtcNow()));
                 break;
             }
@@ -149,6 +179,9 @@ public sealed class GroupKeeper(
             sync.Restart();
             logger.LogInformation("This instance is now the primary (term {Term}); {Old} {How}", term, oldName ?? oldUrl,
                 handedOver ? "handed over" : "couldn't be reached");
+            events.Info("Group", handedOver
+                ? $"This instance is now the primary; {oldName ?? oldUrl} handed over."
+                : $"This instance is now the primary; {oldName ?? oldUrl} couldn't be reached and follows when it's back.");
             _wake.Release(); // tell the others now
             return new PromoteResult(handedOver, oldName);
         }
@@ -182,6 +215,7 @@ public sealed class GroupKeeper(
             if (local.Role == InstanceRole.Replica)
             {
                 logger.LogInformation("Following the new primary {Name} at {Url} (term {Term})", request.Name, request.Url, request.Term);
+                events.Info("Group", $"{request.Name} is the primary now; this instance follows it.");
                 await config.FollowAsync(request.Url, request.PrimaryId, request.Term);
                 sync.Restart();
                 return new FollowResponse(FollowOutcome.Following);
@@ -193,6 +227,7 @@ public sealed class GroupKeeper(
                 if (config.Version != request.Version)
                     return new FollowResponse(FollowOutcome.HasNewerChanges);
                 logger.LogInformation("Handing over to {Name} at {Url}; this instance is a replica now", request.Name, request.Url);
+                events.Info("Group", $"Handed over to {request.Name}; this instance is a replica now.");
                 await members.EnsureSelfAsync();
                 await config.FollowAsync(request.Url, request.PrimaryId, request.Term);
                 sync.Restart();
@@ -202,6 +237,7 @@ public sealed class GroupKeeper(
             if (superseded is null || ConfigStore.Outranks(request.Term, request.PrimaryId, superseded.Term, superseded.PrimaryId))
             {
                 logger.LogWarning("{Name} became the primary while this instance was away. Waiting for the user to rejoin.", request.Name);
+                events.Warning("Group", $"{request.Name} became the primary while this instance was away. Open Instances to join it again.");
                 await config.SetSupersededAsync(new SupersededInfo(request.PrimaryId, request.Name, request.Url, request.Term, time.GetUtcNow()));
             }
 

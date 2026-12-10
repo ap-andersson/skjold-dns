@@ -156,5 +156,21 @@ public sealed class Database
         );
         CREATE INDEX ix_queries_ts ON queries (ts);
         """,
+        // The event log (see EventLog). key: set for an ongoing problem, which stays open until ended_at is set.
+        """
+        CREATE TABLE events (
+            id         INTEGER PRIMARY KEY,
+            started_at INTEGER NOT NULL,
+            ended_at   INTEGER,
+            last_at    INTEGER NOT NULL,
+            level      INTEGER NOT NULL,
+            category   TEXT NOT NULL,
+            key        TEXT,
+            message    TEXT NOT NULL,
+            count      INTEGER NOT NULL
+        );
+        CREATE INDEX ix_events_started ON events (started_at);
+        CREATE INDEX ix_events_open ON events (key) WHERE ended_at IS NULL;
+        """,
     ];
 }

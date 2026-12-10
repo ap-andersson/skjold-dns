@@ -40,11 +40,14 @@ public sealed class QueryProcessor : IDnsRequestHandler
     public const string CacheUpstreamName = "cache";
     public const string LocalUpstreamName = "local";
 
+    private readonly IDnsEvents _events;
+
     public QueryProcessor(
         FilterEngine filter, IDnsSettingsProvider settings, IUpstreamForwarder forwarder, IQueryLogSink log,
         IMeterFactory? meterFactory = null, ILogger<QueryProcessor>? logger = null, TimeProvider? time = null,
-        LocalRecordEngine? localRecords = null, DnsCache? cache = null)
+        LocalRecordEngine? localRecords = null, DnsCache? cache = null, IDnsEvents? events = null)
     {
+        _events = events ?? NoDnsEvents.Instance;
         _localRecords = localRecords;
         _cache = cache;
         _filter = filter;
@@ -267,6 +270,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
             {
             }
             _logger.LogWarning("Client {Client} {Reason}; refusing the excess", context.Client, reason);
+            _events.ClientRateLimited(context.Client, reason);
             Log(now, context, name, type, QueryStatus.RateLimited, DnsRCode.Refused, FilterDecision.NoMatch, null, null, started);
         }
         else

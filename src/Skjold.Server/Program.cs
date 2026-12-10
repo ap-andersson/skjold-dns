@@ -35,9 +35,11 @@ builder.Services.AddSingleton<LocalRecordEngine>();
 builder.Services.AddSingleton<LocalRecordService>();
 builder.Services.AddSingleton(sp => new DnsCache(sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<IDnsSettingsProvider, DnsSettingsProvider>();
+builder.Services.AddSingleton<IDnsEvents, DnsEventReporter>();
 builder.Services.AddSingleton<UpstreamHealth>();
 builder.Services.AddSingleton<IUpstreamForwarder, UpstreamForwarder>();
 builder.Services.AddSingleton<QueryLogStore>();
+builder.Services.AddSingleton<GroupFetch>();
 builder.Services.AddSingleton<GroupStats>();
 builder.Services.AddSingleton<ClientNames>();
 builder.Services.AddSingleton<SyncHub>();
@@ -55,8 +57,12 @@ builder.Services.AddSingleton(sp => new QueryProcessor(
     sp.GetRequiredService<FilterEngine>(), sp.GetRequiredService<IDnsSettingsProvider>(), sp.GetRequiredService<IUpstreamForwarder>(),
     sp.GetRequiredService<IQueryLogSink>(), sp.GetService<System.Diagnostics.Metrics.IMeterFactory>(),
     sp.GetRequiredService<ILogger<QueryProcessor>>(), sp.GetRequiredService<TimeProvider>(),
-    sp.GetRequiredService<LocalRecordEngine>(), sp.GetRequiredService<DnsCache>()));
+    sp.GetRequiredService<LocalRecordEngine>(), sp.GetRequiredService<DnsCache>(), sp.GetRequiredService<IDnsEvents>()));
+// Unexpected exceptions (logged by the framework) become event log errors too.
+builder.Logging.Services.AddSingleton<ILoggerProvider, EventLoggerProvider>();
 
+// First, so it stops last and records what the others say while stopping.
+AddHostedSingleton<EventLog>(builder.Services);
 AddHostedSingleton<FilterService>(builder.Services);
 AddHostedSingleton<AdlistUpdater>(builder.Services);
 AddHostedSingleton<QueryLogWriter>(builder.Services);
@@ -102,6 +108,8 @@ else if (options.ResetAdminPassword)
 {
     await auth.ClearPasswordAsync();
     app.Logger.LogWarning("Admin password cleared (Skjold__ResetAdminPassword). Open the web UI to set a new one, then remove the setting.");
+    app.Services.GetRequiredService<EventLog>().Warning("Login",
+        "The admin password was cleared (Skjold__ResetAdminPassword). Set a new one in the web UI, then remove the setting.");
 }
 else if (!auth.HasPassword && !string.IsNullOrEmpty(options.AdminPassword))
 {
@@ -118,6 +126,10 @@ if (!auth.HasPassword)
 
 await app.Services.GetRequiredService<FilterService>().RebuildAsync();
 app.Services.GetRequiredService<LocalRecordService>().Rebuild();
+
+var eventLog = app.Services.GetRequiredService<EventLog>();
+app.Lifetime.ApplicationStarted.Register(() => eventLog.Info("Instance", $"SkjoldDNS {StatusEndpoints.AppVersion} started."));
+app.Lifetime.ApplicationStopping.Register(() => eventLog.Info("Instance", "SkjoldDNS is stopping."));
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
@@ -138,6 +150,7 @@ app.MapRuleEndpoints();
 app.MapLocalRecordEndpoints();
 app.MapQueryEndpoints();
 app.MapInstanceEndpoints();
+app.MapEventEndpoints();
 app.MapFallback("/api/{**path}", () => Results.NotFound());
 app.MapFallbackToFile("index.html").AllowAnonymous();
 

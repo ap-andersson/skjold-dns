@@ -40,6 +40,7 @@ SkjoldDNS forwards questions to upstream resolvers, such as your router or 1.1.1
 - [Logging in and API keys](#logging-in-and-api-keys)
 - [Privacy](#privacy)
 - [HTTPS](#https)
+- [The log](#the-log)
 - [Two or more instances](#two-or-more-instances)
 - [API](#api)
 - [Troubleshooting](#troubleshooting)
@@ -120,7 +121,7 @@ The web UI's **Settings** page has tabs for upstream DNS, the cache, how blocked
 - For scripts, dashboards and home automation, create an **API key** under Settings → Password & API keys. A key is either *read only* (stats, query log, settings) or *full access*. It's shown once. Send it as `Authorization: Bearer skj_…`. Keys can't change the password, manage keys, or add and remove instances; those need a login.
 - Without a password or key, only DNS, `/api/health` and the API description (`/openapi/v1.json`) are reachable.
 - Forgot the password? Start once with `Skjold__ResetAdminPassword=true`, set a new one in the web UI, and remove the variable again. Lists, rules and settings are kept.
-- Everything travels as plain HTTP. See [Keep it on your home network](#keep-it-on-your-home-network).
+- The web UI and API are HTTPS only. See [HTTPS](#https).
 
 ## Privacy
 
@@ -149,6 +150,16 @@ On first start each instance makes its own certificate (kept in its `data` folde
 There is no plain HTTP unless you turn it on (`ASPNETCORE_HTTP_PORTS`), so the password and session never cross the network unencrypted. From scripts, use `curl -k` (skip the certificate check, fine on your own machine) or `curl --cacert` with the certificate exported from the browser.
 
 Instances talk to each other over HTTPS and *pin* each other's certificates: each one's fingerprint is part of the group's member list, and an instance refuses any other certificate, even one a browser would trust. Keep the `data` folder when you update or move an instance: a new certificate means the others won't talk to it until it joins again.
+
+## The log
+
+The **Log** page tells you what happened, in sentences rather than the raw server log, kept for 30 days:
+
+- **Errors** need you: no upstream answers, a replica can't reach the primary for more than 2 minutes, the query log can't be written, a list fails 3 times in a row, or something unexpected went wrong.
+- **Warnings** are odd but handled: one upstream down while the others answer, a device hitting the rate limit, a list download failing once, an instance not heard from for 2 minutes, the server too busy to take more questions.
+- **Info** is everything normal: starts and stops, instances joining and leaving, lists updated, settings changed, blocking paused, the password changed, API keys created or revoked.
+
+A problem that goes on is one entry with a start, an end and how many times it happened, not a line per query. "Going on now" at the top lists the ones that haven't ended. Each instance keeps its own log; with two or more instances the page can show all of them together. A dot next to **Log** in the menu means there are warnings or errors you haven't looked at yet (remembered per browser). Scripts can read it at `GET /api/events`.
 
 ## Two or more instances
 
@@ -248,7 +259,7 @@ Answers are kept as upstream sent them, keyed by name, type, class and EDNS flag
 
 ### Storage
 
-One SQLite database for configuration and one for the query log, in the data folder, read with Dapper. The query log is written in batches from a queue, so DNS never waits for the disk; stats are SQL over the log. Downloaded lists are kept as files (with ETag/Last-Modified), so a restart doesn't need the network.
+One SQLite database for configuration and one for the query log and the event log, in the data folder, read with Dapper. The query log is written in batches from a queue, so DNS never waits for the disk; stats are SQL over the log. Downloaded lists are kept as files (with ETag/Last-Modified), so a restart doesn't need the network.
 
 ### Several instances
 

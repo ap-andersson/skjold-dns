@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Skjold.Dns.Server;
 
 namespace Skjold.Dns.Upstream;
 
@@ -29,7 +30,7 @@ public enum UpstreamState
 /// such as a router, keeps working.</item>
 /// </list>
 /// </summary>
-public sealed class UpstreamHealth(TimeProvider? time = null, ILogger<UpstreamHealth>? logger = null)
+public sealed class UpstreamHealth(TimeProvider? time = null, ILogger<UpstreamHealth>? logger = null, IDnsEvents? events = null)
 {
     public static readonly TimeSpan FirstPause = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan MaxPause = TimeSpan.FromMinutes(5);
@@ -40,6 +41,12 @@ public sealed class UpstreamHealth(TimeProvider? time = null, ILogger<UpstreamHe
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly ILogger _logger = logger ?? NullLogger<UpstreamHealth>.Instance;
+    private readonly IDnsEvents _events = events ?? NoDnsEvents.Instance;
+    /// <summary>
+    /// Failures in a row before people hear about it: a single lost UDP packet shouldn't make an event, but
+    /// failing again when retried (after 30 seconds) should.
+    /// </summary>
+    public const int ReportAfterFailures = 2;
     private readonly ConcurrentDictionary<UpstreamServer, State> _states = new();
 
     /// <summary>The order to try <paramref name="servers"/> in for one query.</summary>
@@ -91,20 +98,25 @@ public sealed class UpstreamHealth(TimeProvider? time = null, ILogger<UpstreamHe
     public void Answered(UpstreamServer server, TimeSpan elapsed)
     {
         var state = StateOf(server);
-        bool wasDown;
+        bool wasDown, wasReported;
         lock (state)
         {
             var ms = elapsed.TotalMilliseconds;
             state.AverageMs = state.AverageMs is { } average ? average + Smoothing * (ms - average) : ms;
             wasDown = state.DownUntil is not null;
+            wasReported = state.Reported;
+            state.Reported = false;
             state.DownUntil = null;
             state.RetryStarted = null;
             state.Pause = TimeSpan.Zero;
+            state.FailuresInARow = 0;
             state.Answered++;
         }
 
         if (wasDown)
             _logger.LogInformation("Upstream {Server} answers again", server);
+        if (wasReported)
+            _events.UpstreamBack(server);
     }
 
     public void Failed(UpstreamServer server, string reason)
@@ -113,8 +125,12 @@ public sealed class UpstreamHealth(TimeProvider? time = null, ILogger<UpstreamHe
         var now = _time.GetUtcNow();
         bool wentDown;
         TimeSpan pause;
+        int inARow;
         lock (state)
         {
+            inARow = ++state.FailuresInARow;
+            if (inARow >= ReportAfterFailures)
+                state.Reported = true;
             wentDown = state.DownUntil is null;
             state.Pause = pause = state.Pause == TimeSpan.Zero ? FirstPause : TimeSpan.FromTicks(Math.Min(state.Pause.Ticks * 2, MaxPause.Ticks));
             state.DownUntil = now + pause;
@@ -126,6 +142,8 @@ public sealed class UpstreamHealth(TimeProvider? time = null, ILogger<UpstreamHe
 
         if (wentDown)
             _logger.LogWarning("Upstream {Server} didn't answer ({Reason}); skipping it for {Seconds} s", server, reason, pause.TotalSeconds);
+        if (inARow >= ReportAfterFailures)
+            _events.UpstreamDown(server, reason, inARow);
     }
 
     /// <summary>How each of <paramref name="servers"/> is doing.</summary>
@@ -150,6 +168,9 @@ public sealed class UpstreamHealth(TimeProvider? time = null, ILogger<UpstreamHe
         public DateTimeOffset? DownUntil;
         public DateTimeOffset? RetryStarted;
         public TimeSpan Pause;
+        public int FailuresInARow;
+        /// <summary>Told the events listener it's down, so it hears when it's back.</summary>
+        public bool Reported;
         public long Answered;
         public long Failed;
         public DateTimeOffset? LastFailure;
