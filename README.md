@@ -34,6 +34,7 @@ SkjoldDNS forwards questions to upstream resolvers, such as your router or 1.1.1
 ## Contents
 
 - [Quick start](#quick-start)
+- [Keep it on your home network](#keep-it-on-your-home-network)
 - [Replacing Pi-hole](#replacing-pi-hole)
 - [Configuration](#configuration)
 - [Logging in and API keys](#logging-in-and-api-keys)
@@ -63,6 +64,24 @@ To build from source instead, clone the repository and replace `image:` with `bu
 
 A fresh install starts with the StevenBlack list and the upstreams 1.1.1.1 and 9.9.9.9. You can change both in the web UI. If your router redirects DNS traffic, read about [the forwarding loop](#queries-time-out-right-after-starting) before you start.
 
+## Keep it on your home network
+
+SkjoldDNS is made for a home network you trust, and it chooses ease of use over hardening. **Don't make it reachable from the internet:** no port forwards to ports 53 or 8080, and no public server without a firewall in front.
+
+- **DNS answers anyone who can reach it.** There is no list of allowed clients; your network decides who gets there. Open to the internet, it becomes an *open resolver*: strangers use it, and attackers use it to flood other people with answers (DNS amplification).
+- **The web UI and API use plain HTTP.** The login throttle (5 wrong passwords, then 30 seconds between attempts per address) stops casual guessing, not a determined attacker.
+- **A fresh instance belongs to whoever opens the web UI first,** until a password is set. Set the password right after starting it, or set `Skjold__AdminPassword` so there's never a window.
+- **Each instance in a group can act as admin on the others** (it relays your changes). Protect every machine that runs SkjoldDNS, and its `data` folder, as well as you protect the password.
+
+### Rate limit
+
+So that one misbehaving device can't slow DNS down for everyone else, each device follows two rules (Settings → Rate limit):
+
+- **At most 1000 queries per second** (the setting). Normal devices stay far below that, and short bursts such as a page load are fine.
+- **At most a quarter of the room for waiting queries** (built in). Each instance has room for a set number of queries waiting for an upstream: 1024 by default, chosen per instance on the Instances page (512, 1024, 2048 or 4096). When an upstream stops answering, queries wait until they time out, and this rule keeps one device from taking more than a quarter of the room (256 by default), whatever the timeout is.
+
+Queries that break a rule are answered with REFUSED, and the device shows up as *Rate limited* on the Queries page, at most once a minute. If every query reaches SkjoldDNS through one device, such as a router that forwards for the whole network, they all count as that device: raise the limit, or set it to 0 to turn both rules off.
+
 ## Replacing Pi-hole
 
 SkjoldDNS uses the same ports, so the two can't both run on one machine.
@@ -90,16 +109,16 @@ Most settings live in the web UI and the API, and are shared by every instance. 
 | `Skjold__AdminPassword` | – | Sets the admin password if none is set yet, skipping the first-run screen |
 | `Skjold__ResetAdminPassword` | `false` | `true` clears the password at start so you can set a new one. Remove it again afterwards |
 
-The web UI's **Settings** page has tabs for upstream DNS, the cache, how blocked domains are answered, privacy, and the password and API keys. The **Instances** page holds what belongs to one machine: its name, its address, and how many days of query history it keeps (7 by default).
+The web UI's **Settings** page has tabs for upstream DNS, the cache, how blocked domains are answered, the [rate limit](#rate-limit), privacy, and the password and API keys. The **Instances** page holds what belongs to one machine: its name, its address, how many days of query history it keeps (7 by default), and how many DNS questions it handles at once (1024 by default; more uses a little more memory, at most about 40 MB at 4096).
 
 ## Logging in and API keys
 
 - The web UI asks for the admin password and then remembers you for 30 days. Changing the password logs out every other browser.
 - After 5 wrong passwords, an address has to wait 30 seconds between attempts.
-- For scripts, dashboards and home automation, create an **API key** under Settings → Password & API keys. A key is either *read only* (stats, query log, settings) or *full access*. It's shown once. Send it as `Authorization: Bearer skj_…`. Keys can't change the password or manage keys.
+- For scripts, dashboards and home automation, create an **API key** under Settings → Password & API keys. A key is either *read only* (stats, query log, settings) or *full access*. It's shown once. Send it as `Authorization: Bearer skj_…`. Keys can't change the password, manage keys, or add and remove instances; those need a login.
 - Without a password or key, only DNS, `/api/health` and the API description (`/openapi/v1.json`) are reachable.
 - Forgot the password? Start once with `Skjold__ResetAdminPassword=true`, set a new one in the web UI, and remove the variable again. Lists, rules and settings are kept.
-- Everything travels as plain HTTP. On a network you don't trust, put SkjoldDNS behind a reverse proxy with TLS.
+- Everything travels as plain HTTP. See [Keep it on your home network](#keep-it-on-your-home-network).
 
 ## Privacy
 
@@ -166,6 +185,7 @@ curl -X POST localhost:8080/api/blocking -H 'content-type: application/json' \
 curl -X POST localhost:8080/api/local-records -H 'content-type: application/json' \
      -d '{"name":"nas.home.example","address":"192.168.1.20"}'
 curl -X DELETE localhost:8080/api/cache                 # empty this instance's cache
+curl -X POST 'localhost:8080/api/adlists/update?wait=true'  # download all lists again now
 ```
 
 With more than one instance, a change also answers with an `X-Skjold-Propagation` header: JSON with the config version and, for each instance, `Applied`, `Pending` (connected, but not confirmed within 2 seconds) or `Offline`.
@@ -224,7 +244,8 @@ One SQLite database for configuration and one for the query log, in the data fol
 
 - The admin password is stored with PBKDF2-SHA256 (600,000 iterations); API keys and member credentials are random, and only their SHA-256 is stored.
 - The UI uses an HttpOnly, SameSite=Strict cookie. Requests that change something also need an `X-Skjold` header (the UI sends it), which blocks cross-site form posts. API keys don't need it.
-- Everything, including sync between instances, is plain HTTP. That's fine on a home network you trust; otherwise put a TLS reverse proxy in front.
+- Join codes can only be made by a logged-in admin, not with an API key: an instance that joins receives the password hash, the API key hashes and a member credential.
+- Everything, including sync between instances, is plain HTTP, and DNS answers every client that reaches it. Both are fine on a home network you trust; see [Keep it on your home network](#keep-it-on-your-home-network).
 - On a fresh instance, whoever opens the web UI first sets the password. Set `Skjold__AdminPassword` to avoid that.
 
 ## Development

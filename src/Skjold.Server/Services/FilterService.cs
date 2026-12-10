@@ -19,6 +19,10 @@ public sealed class FilterService : BackgroundService
     private readonly ConcurrentDictionary<long, CachedList> _cache = new();
     private readonly SemaphoreSlim _rebuildSignal = new(0);
     private readonly SemaphoreSlim _buildLock = new(1, 1);
+    // Counts change requests, and which count the current snapshot includes. An API edit rebuilds right away
+    // (so the change works when the call returns); the background loop then sees nothing is left to do.
+    private long _requested;
+    private long _built;
 
     public FilterService(ConfigStore config, FilterEngine engine, AdlistFiles files, ILogger<FilterService> logger)
     {
@@ -36,7 +40,11 @@ public sealed class FilterService : BackgroundService
     public DateTimeOffset? LastBuild { get; private set; }
     public TimeSpan LastBuildDuration { get; private set; }
 
-    public void RequestRebuild() => _rebuildSignal.Release();
+    public void RequestRebuild()
+    {
+        Interlocked.Increment(ref _requested);
+        _rebuildSignal.Release();
+    }
 
     /// <summary>Forget the parsed copy of a list whose file changed.</summary>
     public void Invalidate(long adlistId) => _cache.TryRemove(adlistId, out _);
@@ -51,7 +59,8 @@ public sealed class FilterService : BackgroundService
             await Task.Delay(TimeSpan.FromMilliseconds(300), stoppingToken);
             while (_rebuildSignal.CurrentCount > 0)
                 await _rebuildSignal.WaitAsync(stoppingToken);
-            await RebuildAsync(stoppingToken);
+            if (Interlocked.Read(ref _built) < Interlocked.Read(ref _requested))
+                await RebuildAsync(stoppingToken);
         }
     }
 
@@ -60,6 +69,7 @@ public sealed class FilterService : BackgroundService
         await _buildLock.WaitAsync(cancellationToken);
         try
         {
+            var upTo = Interlocked.Read(ref _requested);
             var stopwatch = Stopwatch.StartNew();
             var lists = new List<CompiledList>();
             foreach (var adlist in _config.Adlists.Where(a => a.Enabled))
@@ -77,6 +87,7 @@ public sealed class FilterService : BackgroundService
             foreach (var id in _cache.Keys.Where(id => _config.Adlists.All(a => a.Id != id)))
                 _cache.TryRemove(id, out _);
 
+            Interlocked.Exchange(ref _built, upTo);
             LastBuild = DateTimeOffset.UtcNow;
             LastBuildDuration = stopwatch.Elapsed;
             _logger.LogInformation("Filter rebuilt in {Elapsed} ms: {Lists} lists, {Domains} blocked domains, {Rules} rules",

@@ -21,7 +21,6 @@ public sealed class DomainSet
     }
 
     public int Count => _exact.Count + _wildcard.Count;
-    public bool IsEmpty => Count == 0;
 
     /// <summary><paramref name="name"/> must already be lowercase without trailing dot.</summary>
     public bool Matches(ReadOnlySpan<char> name)
@@ -31,16 +30,10 @@ public sealed class DomainSet
         if (_wildcard.Count == 0)
             return false;
 
-        var suffix = name;
-        while (true)
-        {
+        foreach (var suffix in new DomainSuffixes(name))
             if (_wildcardLookup.Contains(suffix))
                 return true;
-            var dot = suffix.IndexOf('.');
-            if (dot < 0)
-                return false;
-            suffix = suffix[(dot + 1)..];
-        }
+        return false;
     }
 }
 
@@ -52,7 +45,6 @@ public sealed class CompiledList(long id, ListType type, DomainSet domains, Doma
     public DomainSet Domains { get; } = domains;
     /// <summary>ABP exceptions (<c>@@||x^</c>) inside the list; always act as allow entries.</summary>
     public DomainSet Exceptions { get; } = exceptions;
-    public int Count => Domains.Count + Exceptions.Count;
 
     public static CompiledList FromParseResult(long id, ListType type, ListParseResult parsed) =>
         new(id, type, new DomainSet(parsed.Exact, parsed.Wildcard), new DomainSet([], parsed.Exceptions));

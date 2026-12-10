@@ -20,9 +20,7 @@ public static class QueryEndpoints
             var matches = snapshot.EvaluateAll(normalized)
                 .Select(m => new CheckMatch(m.Action, m.Source, m.SourceId, store.SourceName(m.Source, m.SourceId)))
                 .ToList();
-            var settings = config.Settings;
-            var active = settings.BlockingEnabled || (settings.BlockingDisabledUntil is { } until && time.GetUtcNow() >= until);
-            return Results.Ok(new CheckResponse(normalized, decision.Action, active, matches));
+            return Results.Ok(new CheckResponse(normalized, decision.Action, config.Settings.IsBlockingActive(time.GetUtcNow()), matches));
         }).Produces<CheckResponse>().ProducesValidationProblem().WithTags("Tools").WithSummary("Would this domain be blocked, and by which lists and rules?");
 
         app.MapGet("/api/querylog", async (
@@ -91,34 +89,6 @@ public static class QueryEndpoints
         {
             var (from, to) = ApiExtensions.Window(time, hours);
             return store.SummaryAsync(from, to, ct);
-        }).WithSummary("Totals for the last N hours (default 24)");
-
-        stats.MapGet("/timeline", (int? hours, int? bucketMinutes, QueryLogStore store, TimeProvider time, CancellationToken ct) =>
-        {
-            var (from, to) = ApiExtensions.Window(time, hours);
-            var bucket = TimeSpan.FromMinutes(Math.Clamp(bucketMinutes ?? 10, 1, 24 * 60));
-            // Keep responses reasonable: at most ~1000 buckets.
-            if ((to - from) / bucket > 1000)
-                bucket = (to - from) / 1000;
-            return store.TimelineAsync(from, to, bucket, ct);
-        }).WithSummary("Queries over time, in buckets (default 10 minutes)");
-
-        stats.MapGet("/top", (TopKind? kind, int? hours, int? limit, QueryLogStore store, TimeProvider time, CancellationToken ct) =>
-        {
-            var (from, to) = ApiExtensions.Window(time, hours);
-            return store.TopAsync(kind ?? TopKind.Domains, from, to, limit ?? 10, ct);
-        }).WithSummary("Top domains, blocked domains or clients");
-
-        stats.MapGet("/query-types", (int? hours, QueryLogStore store, TimeProvider time, CancellationToken ct) =>
-        {
-            var (from, to) = ApiExtensions.Window(time, hours);
-            return store.QueryTypesAsync(from, to, ct);
-        }).WithSummary("Queries per record type");
-
-        stats.MapGet("/upstreams", (int? hours, QueryLogStore store, TimeProvider time, CancellationToken ct) =>
-        {
-            var (from, to) = ApiExtensions.Window(time, hours);
-            return store.UpstreamsAsync(from, to, ct);
-        }).WithSummary("Where answers came from (upstream, or blocked)");
+        }).WithSummary("Totals for the last N hours (default 24). Handy for widgets; the overview has everything else.");
     }
 }

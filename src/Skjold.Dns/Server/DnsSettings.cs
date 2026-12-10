@@ -27,6 +27,32 @@ public sealed record DnsSettings
     /// <summary>Refresh cached answers in the background when they're used close to expiry.</summary>
     public bool CachePrefetch { get; init; } = true;
 
+    /// <summary>
+    /// Most queries per second from one client before the rest are refused. 0 turns off both rate-limit rules
+    /// (this and <see cref="MaxWaitingPerClient"/>).
+    /// </summary>
+    public int RateLimitPerSecond { get; init; } = DefaultRateLimitPerSecond;
+
+    /// <summary>
+    /// Only guards the CPU and the query log (the waiting cap protects the in-flight slots), so it can be generous:
+    /// a few percent of what a Raspberry Pi answers from cache. Normal devices stay far below it.
+    /// </summary>
+    public const int DefaultRateLimitPerSecond = 1000;
+
+    /// <summary>
+    /// Most queries this instance handles at once, mostly ones waiting for an upstream (each holds a socket and a
+    /// buffer of up to 4 KB). One client may hold a quarter of them (<see cref="MaxWaitingPerClient"/>).
+    /// </summary>
+    public int MaxConcurrentQueries { get; init; } = DefaultMaxConcurrentQueries;
+
+    public const int DefaultMaxConcurrentQueries = 1024;
+
+    /// <summary>The choices offered for <see cref="MaxConcurrentQueries"/>.</summary>
+    public static readonly IReadOnlyList<int> MaxConcurrentQueriesChoices = [512, 1024, 2048, 4096];
+
+    /// <summary>A quarter of <see cref="MaxConcurrentQueries"/>, so a single client can never take them all.</summary>
+    public int MaxWaitingPerClient => Math.Max(1, MaxConcurrentQueries / 4);
+
     /// <summary>TTL on answers for local records.</summary>
     public uint LocalRecordTtl { get; init; } = 60;
 

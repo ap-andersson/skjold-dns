@@ -38,12 +38,14 @@ public sealed record CheckResponse(string Domain, FilterAction Decision, bool Bl
 
 public sealed record InstanceResponse(
     Guid Id, string Name, InstanceRole Role, string? PrimaryUrl, string? PublicUrl,
-    int QueryLogRetentionDays, long ConfigVersion, SyncStatus Sync, long Term, SupersededInfo? Superseded);
+    int QueryLogRetentionDays, long ConfigVersion, SyncStatus Sync, long Term, SupersededInfo? Superseded,
+    int MaxConcurrentQueries);
 
 /// <summary><see cref="OwnAddress"/>: the address this instance was opened at, used if it has none yet.</summary>
 public sealed record PromoteInput(string? OwnAddress = null);
 
-public sealed record InstanceInput(string Name, string? PublicUrl, int QueryLogRetentionDays = 7);
+/// <param name="MaxConcurrentQueries">Most DNS queries handled at once: 512, 1024, 2048 or 4096. Left out: unchanged.</param>
+public sealed record InstanceInput(string Name, string? PublicUrl, int QueryLogRetentionDays = 7, int? MaxConcurrentQueries = null);
 
 /// <summary>An instance that joined this primary. Last seen, address and config come from its syncs since this instance started.</summary>
 public sealed record MemberInfo(

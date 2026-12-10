@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Skjold.Dns.Server;
 using Skjold.Server.Auth;
 using Skjold.Server.Data;
 using Skjold.Server.Sync;
@@ -25,6 +26,8 @@ public static class InstanceEndpoints
                 errors["publicUrl"] = ["Must be an absolute http(s) URL"];
             if (input.QueryLogRetentionDays is < 1 or > 365)
                 errors["queryLogRetentionDays"] = ["Must be between 1 and 365"];
+            if (input.MaxConcurrentQueries is { } max && !DnsSettings.MaxConcurrentQueriesChoices.Contains(max))
+                errors["maxConcurrentQueries"] = [$"Must be one of {string.Join(", ", DnsSettings.MaxConcurrentQueriesChoices)}"];
             if (errors.Count > 0)
                 return Results.ValidationProblem(errors);
 
@@ -33,6 +36,7 @@ public static class InstanceEndpoints
                 Name = input.Name.Trim(),
                 PublicUrl = string.IsNullOrWhiteSpace(input.PublicUrl) ? null : input.PublicUrl.Trim().TrimEnd('/'),
                 QueryLogRetentionDays = input.QueryLogRetentionDays,
+                MaxConcurrentQueries = input.MaxConcurrentQueries ?? config.Local.MaxConcurrentQueries,
             });
             return Results.Ok(ToResponse(config, sync));
         }).Produces<InstanceResponse>().ProducesValidationProblem().WithSummary("Change this instance's own settings");
@@ -142,7 +146,9 @@ public static class InstanceEndpoints
                 await config.UpdateLocalAsync(config.Local with { PublicUrl = address });
             var (code, expiresAt) = codes.Create();
             return Results.Ok(new JoinCodeResponse(code, expiresAt, config.Local.PublicUrl ?? address));
-        }).OptionalJsonBody<JoinCodeInput>().Produces<JoinCodeResponse>().WithSummary("Make a one-time join code (valid 10 minutes) for adding an instance");
+        }).RequireAuthorization(AuthSetup.SessionOnlyPolicy).OptionalJsonBody<JoinCodeInput>().Produces<JoinCodeResponse>()
+            // An instance that joins gets the password hash, the API keys and a member credential, so this needs a login.
+            .WithSummary("Make a one-time join code (valid 10 minutes) for adding an instance. Needs a login; API keys can't.");
 
         group.MapDelete("/instances/{id:guid}", async (Guid id, MemberStore members, SyncHub hub) =>
         {
@@ -150,7 +156,8 @@ public static class InstanceEndpoints
                 return Results.NotFound();
             hub.Forget(id);
             return Results.NoContent();
-        }).WithSummary("Remove an instance from the group. Its credential stops working; DNS on it keeps running with its last copy.");
+        }).RequireAuthorization(AuthSetup.SessionOnlyPolicy).GroupWrite()
+            .WithSummary("Remove an instance from the group. Its credential stops working; DNS on it keeps running with its last copy. Needs a login; API keys can't.");
 
         var syncGroup = app.MapGroup("/api/sync").WithTags("Sync");
 
@@ -347,6 +354,6 @@ public static class InstanceEndpoints
     {
         var local = config.Local;
         return new InstanceResponse(config.InstanceId, local.Name, local.Role, local.PrimaryUrl, local.PublicUrl,
-            local.QueryLogRetentionDays, config.Version, sync.Status, config.Term, config.Superseded);
+            local.QueryLogRetentionDays, config.Version, sync.Status, config.Term, config.Superseded, local.MaxConcurrentQueries);
     }
 }

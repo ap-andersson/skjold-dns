@@ -47,8 +47,7 @@ public sealed class LocalRecordSet
             kv => new Host(
                 kv.Value.Where(r => r.Address.AddressFamily == AddressFamily.InterNetwork).Select(r => DnsResponseBuilder.Record.Address(r.Address)).ToArray(),
                 kv.Value.Where(r => r.Address.AddressFamily == AddressFamily.InterNetworkV6).Select(r => DnsResponseBuilder.Record.Address(r.Address)).ToArray(),
-                kv.Value[0].Id,
-                kv.Value.Select(r => r.Address).ToArray()),
+                kv.Value[0].Id),
             StringComparer.Ordinal);
         _reverse = reverse.ToFrozenDictionary(kv => kv.Key, kv => (kv.Value.Names.ToArray(), kv.Value.Id), StringComparer.Ordinal);
         Count = forward.Sum(kv => kv.Value.Count);
@@ -82,9 +81,6 @@ public sealed class LocalRecordSet
         return null;
     }
 
-    public IReadOnlyList<IPAddress> AddressesFor(string name) =>
-        _forward.TryGetValue(name, out var host) ? host.Addresses : [];
-
     /// <summary>192.168.1.5 → 5.1.168.192.in-addr.arpa; IPv6 → nibbles in reverse under ip6.arpa.</summary>
     public static string ReverseName(IPAddress address)
     {
@@ -104,7 +100,7 @@ public sealed class LocalRecordSet
         return string.Join('.', nibbles) + ".ip6.arpa";
     }
 
-    private sealed record Host(DnsResponseBuilder.Record[] V4, DnsResponseBuilder.Record[] V6, long FirstId, IPAddress[] Addresses);
+    private sealed record Host(DnsResponseBuilder.Record[] V4, DnsResponseBuilder.Record[] V6, long FirstId);
 }
 
 /// <summary>Holds the current <see cref="LocalRecordSet"/>; swapping is atomic.</summary>

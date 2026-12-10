@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
-using System.Text;
+using Skjold.Server.Auth;
 using Dapper;
 using Skjold.Server.Data;
 
@@ -70,13 +70,13 @@ public sealed class MemberStore(Database database, TimeProvider time, ConfigStor
     /// <summary>Adds the instance (or gives it a new credential when it joins again) and returns the credential.</summary>
     public async Task<string> AddAsync(Guid instanceId, string name, string? url)
     {
-        var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var secret = BearerSecret.New();
         await WriteAsync(connection => connection.ExecuteAsync(
             """
             INSERT INTO members (id, name, url, secret_hash, joined_at) VALUES (@id, @name, @url, @hash, @now)
             ON CONFLICT (id) DO UPDATE SET name = excluded.name, url = excluded.url, secret_hash = excluded.secret_hash, joined_at = excluded.joined_at
             """,
-            new { id = instanceId.ToString(), name, url, hash = Hash(secret), now = time.GetUtcNow().ToUnixTimeMilliseconds() }));
+            new { id = instanceId.ToString(), name, url, hash = BearerSecret.Hash(secret), now = time.GetUtcNow().ToUnixTimeMilliseconds() }));
         return $"{CredentialPrefix}{instanceId:N}.{secret}";
     }
 
@@ -101,18 +101,13 @@ public sealed class MemberStore(Database database, TimeProvider time, ConfigStor
     /// <summary>Checks a presented credential ("skm_id.secret"). Returns the member, or null.</summary>
     public Member? Validate(string presented)
     {
-        if (!presented.StartsWith(CredentialPrefix, StringComparison.Ordinal))
-            return null;
-        var dot = presented.IndexOf('.');
-        if (dot < 0 || !Guid.TryParseExact(presented[CredentialPrefix.Length..dot], "N", out var id))
+        if (!BearerSecret.TrySplit(presented, CredentialPrefix, out var idText, out var secret) || !Guid.TryParseExact(idText, "N", out var id))
             return null;
         var member = _members.FirstOrDefault(m => m.Member.InstanceId == id);
-        return member is not null && CryptographicOperations.FixedTimeEquals(Hash(presented[(dot + 1)..]), member.SecretHash)
+        return member is not null && BearerSecret.Matches(secret, member.SecretHash)
             ? member.Member
             : null;
     }
-
-    private static byte[] Hash(string secret) => SHA256.HashData(Encoding.UTF8.GetBytes(secret));
 
     private async Task WriteAsync(Func<Microsoft.Data.Sqlite.SqliteConnection, Task> write, bool bump = true)
     {

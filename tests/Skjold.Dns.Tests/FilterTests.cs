@@ -11,7 +11,7 @@ public class FilterTests
     public void Plain_list_entries_are_exact_matches()
     {
         var filter = new FilterSnapshot([List(1, ListType.Block, "ads.example.com")], []);
-        Assert.Equal(new FilterDecision(FilterAction.Blocked, FilterSource.List, 1, "ads.example.com"), filter.Evaluate("ads.example.com"));
+        Assert.Equal(new FilterDecision(FilterAction.Blocked, FilterSource.List, 1), filter.Evaluate("ads.example.com"));
         Assert.Equal(FilterAction.None, filter.Evaluate("sub.ads.example.com").Action);
         Assert.Equal(FilterAction.None, filter.Evaluate("example.com").Action);
     }
@@ -34,8 +34,8 @@ public class FilterTests
             [new DomainRule(10, ListType.Allow, RuleMatch.Wildcard, "cdn.example.com")]);
 
         Assert.True(filter.Evaluate("bad.example.com").IsBlocked);
-        Assert.Equal(new FilterDecision(FilterAction.Allowed, FilterSource.List, 2, "good.example.com"), filter.Evaluate("good.example.com"));
-        Assert.Equal(new FilterDecision(FilterAction.Allowed, FilterSource.Rule, 10, "img.cdn.example.com"), filter.Evaluate("img.cdn.example.com"));
+        Assert.Equal(new FilterDecision(FilterAction.Allowed, FilterSource.List, 2), filter.Evaluate("good.example.com"));
+        Assert.Equal(new FilterDecision(FilterAction.Allowed, FilterSource.Rule, 10), filter.Evaluate("img.cdn.example.com"));
     }
 
     [Fact]
@@ -56,7 +56,7 @@ public class FilterTests
                 new DomainRule(6, ListType.Block, RuleMatch.Regex, @"(^|\.)doubleclick\.net$"),
             ]);
 
-        Assert.Equal(new FilterDecision(FilterAction.Blocked, FilterSource.Rule, 5, "ads.example.com"), filter.Evaluate("ads.example.com"));
+        Assert.Equal(new FilterDecision(FilterAction.Blocked, FilterSource.Rule, 5), filter.Evaluate("ads.example.com"));
         Assert.Equal(6, filter.Evaluate("stats.g.doubleclick.net").SourceId);
         Assert.Equal(6, filter.Evaluate("DOUBLECLICK.NET".ToLowerInvariant()).SourceId);
         Assert.False(filter.Evaluate("notdoubleclick.net.example").IsBlocked);

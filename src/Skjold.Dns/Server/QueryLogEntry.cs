@@ -18,6 +18,8 @@ public enum QueryStatus
     Invalid = 5,
     /// <summary>Answered from a local DNS record.</summary>
     Local = 6,
+    /// <summary>Refused because the client sent more queries per second than allowed. Logged at most once a minute per client.</summary>
+    RateLimited = 7,
 }
 
 public enum DnsProtocol

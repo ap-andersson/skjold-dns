@@ -23,6 +23,7 @@ const TABS = [
   { id: "dns", label: "Upstream DNS" },
   { id: "cache", label: "Cache" },
   { id: "blocking", label: "Blocking" },
+  { id: "rate-limit", label: "Rate limit" },
   { id: "privacy", label: "Privacy" },
   { id: "access", label: "Password & API keys" },
 ] as const;
@@ -62,6 +63,9 @@ export function SettingsPage() {
               </TabsContent>
               <TabsContent value="blocking">
                 <BlockingTab key={JSON.stringify(settings)} settings={settings} />
+              </TabsContent>
+              <TabsContent value="rate-limit">
+                <RateLimitTab key={JSON.stringify(settings)} settings={settings} />
               </TabsContent>
               <TabsContent value="privacy">
                 <PrivacyTab key={JSON.stringify(settings)} settings={settings} />
@@ -262,6 +266,59 @@ function BlockingTab({ settings }: { settings: Settings }) {
             onChange={(e) => set("adlistUpdateIntervalHours", Number(e.target.value))}
           />
         </Field>
+        <SaveButton saving={saving} />
+      </form>
+    </Panel>
+  );
+}
+
+function RateLimitTab({ settings }: { settings: Settings }) {
+  const { form, set, submit, saving } = useSettingsForm(settings, {
+    rateLimitPerSecond: settings.rateLimitPerSecond ?? 1000,
+  });
+  return (
+    <Panel
+      bare
+      description="Keeps one misbehaving device, such as a stuck smart TV or a broken app, from slowing DNS down for everyone else."
+    >
+      <form className="max-w-3xl space-y-5" onSubmit={submit}>
+        <Field
+          id="rate-limit"
+          label="Questions per second from one device"
+          hint="1000 is the default. 0 turns both rules below off."
+        >
+          <Input
+            id="rate-limit"
+            type="number"
+            min={0}
+            max={100000}
+            className="max-w-40"
+            value={form.rateLimitPerSecond}
+            onChange={(e) => set("rateLimitPerSecond", Number(e.target.value))}
+          />
+        </Field>
+        <div className="space-y-3 text-sm text-muted-foreground">
+          <p>Each device follows two rules. A question that breaks one gets the answer "refused" right away.</p>
+          <ul className="list-disc space-y-2 pl-5">
+            <li>
+              <span className="font-medium text-foreground">At most this many questions per second.</span> A normal
+              phone or computer asks a few per second, a little more while a page loads, so it never gets near 1000.
+              Short bursts are fine: a device may use a whole second's worth at once.
+            </li>
+            <li>
+              <span className="font-medium text-foreground">At most a quarter of the room for waiting questions.</span>{" "}
+              Questions that go to an upstream server wait for its answer, and each instance has room for a set number
+              of them at a time: 1024 by default, chosen per instance on the Instances page. If an upstream stops
+              answering, questions wait until they time out. This rule makes sure one device can only fill a quarter of
+              that room (256 by default), so the others always get through, whatever the timeout.
+            </li>
+          </ul>
+          <p>
+            A device that breaks a rule shows up on the Queries page as "Rate limited", at most once a minute. If every
+            question reaches Skjold through one device, for example a router that forwards for the whole network, all
+            of them count as that device: raise the limit or set it to 0.
+          </p>
+        </div>
         <SaveButton saving={saving} />
       </form>
     </Panel>

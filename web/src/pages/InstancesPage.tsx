@@ -18,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { copyText } from "@/lib/clipboard";
@@ -424,6 +425,27 @@ function InstanceForm({ instance }: { instance: Schemas["InstanceResponse"] }) {
           />
         </Field>
       </div>
+      <Field
+        id="maxConcurrent"
+        label="Questions handled at once"
+        hint="Room for questions waiting for an upstream answer. Normally only a handful wait, because answers take milliseconds; this matters when an upstream stops answering and questions wait until they time out. One device may use a quarter of the room (see Settings → Rate limit). The memory is the most it can use."
+      >
+        <Select
+          value={String(form.maxConcurrentQueries ?? 1024)}
+          onValueChange={(v) => set("maxConcurrentQueries", Number(v))}
+        >
+          <SelectTrigger id="maxConcurrent" className="w-full max-w-md">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {CONCURRENCY_CHOICES.map((c) => (
+              <SelectItem key={c.value} value={String(c.value)}>
+                {c.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
       <Button type="submit" disabled={save.isPending}>
         Save instance
       </Button>
@@ -431,11 +453,19 @@ function InstanceForm({ instance }: { instance: Schemas["InstanceResponse"] }) {
   );
 }
 
+const CONCURRENCY_CHOICES = [
+  { value: 512, label: "Small: 512 (128 per device, up to ~5 MB)" },
+  { value: 1024, label: "Normal: 1024 (256 per device, up to ~10 MB)" },
+  { value: 2048, label: "Large: 2048 (512 per device, up to ~20 MB)" },
+  { value: 4096, label: "Very large: 4096 (1024 per device, up to ~40 MB)" },
+];
+
 function toInput(instance: Schemas["InstanceResponse"]): Schemas["InstanceInput"] {
   return {
     name: instance.name,
     publicUrl: instance.publicUrl ?? null,
     queryLogRetentionDays: instance.queryLogRetentionDays,
+    maxConcurrentQueries: instance.maxConcurrentQueries,
   };
 }
 

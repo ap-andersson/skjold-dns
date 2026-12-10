@@ -25,7 +25,7 @@ public class CacheTests
     }
 
     private bool Store(DnsQuery query, byte[] response, CacheOptions? options = null) =>
-        _cache.Store(CacheKey.For(query), response, DnsResponseInfo.Parse(response), "192.0.2.53", options ?? _options);
+        _cache.Store(CacheKey.For(query), response, DnsResponseInfo.Parse(response), options ?? _options);
 
     [Fact]
     public void Serves_copy_with_new_id_and_counted_down_ttl_until_expiry()
@@ -38,7 +38,6 @@ public class CacheTests
         var message = ArSoft.Decode(hit!.Message);
         Assert.Equal(0xBEEF, message.TransactionID);
         Assert.Equal(200, message.AnswerRecords.Single().TimeToLive);
-        Assert.Equal("192.0.2.53", hit.Upstream);
 
         _time.Advance(TimeSpan.FromSeconds(200));
         Assert.False(_cache.TryGet(CacheKey.For(query), 1, out _));

@@ -9,11 +9,12 @@ const LABELS: Record<Schemas["QueryStatus"], string> = {
   Failed: "No answer",
   Invalid: "Invalid",
   Local: "Local name",
+  RateLimited: "Rate limited",
 };
 
 export function StatusBadge({ status }: { status: Schemas["QueryStatus"] }) {
   const blocked = status === "Blocked" || status === "BlockedCname";
-  const problem = status === "Failed" || status === "Invalid";
+  const problem = status === "Failed" || status === "Invalid" || status === "RateLimited";
   return (
     <span
       className={cn(

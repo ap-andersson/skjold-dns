@@ -32,6 +32,8 @@ public static class SettingsEndpoints
                 errors["cacheMaxTtl"] = ["Must be between 1 and 604800"];
             if (settings.CacheMinTtl < 0 || settings.CacheMinTtl > Math.Min(3_600, settings.CacheMaxTtl))
                 errors["cacheMinTtl"] = ["Must be between 0 and 3600, and not above the maximum"];
+            if (settings.RateLimitPerSecond is < 0 or > 100_000)
+                errors["rateLimitPerSecond"] = ["Must be between 0 (no limit) and 100000"];
             if (errors.Count > 0)
                 return Results.ValidationProblem(errors);
 

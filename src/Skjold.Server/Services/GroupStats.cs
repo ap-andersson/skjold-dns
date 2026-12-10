@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using Microsoft.Extensions.Options;
 using Skjold.Server.Data;
 using Skjold.Server.Sync;
@@ -26,7 +25,7 @@ public sealed record OverviewStats(
 /// other instances are asked over HTTP with this instance's member credential, and the answers are added up.
 /// </summary>
 public sealed class GroupStats(
-    QueryLogStore store, ConfigStore config, MemberStore members, IHttpClientFactory httpClientFactory,
+    QueryLogStore store, ConfigStore config, MemberStore members, SyncService sync, IHttpClientFactory httpClientFactory,
     IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> jsonOptions, ILogger<GroupStats> logger)
 {
     /// <summary>How many entries of each top list are fetched per instance before adding up; exact unless a list is very long.</summary>
@@ -138,10 +137,9 @@ public sealed class GroupStats(
 
     private static OverviewStats Empty(DateTimeOffset from, DateTimeOffset to, TimeSpan bucket)
     {
-        var bucketMs = (long)bucket.TotalMilliseconds;
-        var timeline = new List<TimelineBucket>();
-        for (var t = from.ToUnixTimeMilliseconds() / bucketMs * bucketMs; t < to.ToUnixTimeMilliseconds(); t += bucketMs)
-            timeline.Add(new TimelineBucket(DateTimeOffset.FromUnixTimeMilliseconds(t), 0, 0, 0));
+        var timeline = QueryLogStore.BucketStarts(from, to, bucket)
+            .Select(t => new TimelineBucket(DateTimeOffset.FromUnixTimeMilliseconds(t), 0, 0, 0))
+            .ToList();
         return new OverviewStats(new StatsSummary(from, to, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), timeline, [], [], [], [], [], []);
     }
 
@@ -155,8 +153,7 @@ public sealed class GroupStats(
 
         var query = $"instance=self&from={Uri.EscapeDataString(from.ToString("O"))}&to={Uri.EscapeDataString(to.ToString("O"))}" +
                     $"&bucketSeconds={(long)bucket.TotalSeconds}&limit={topLimit}&clientNames={(withClientNames ? "true" : "false")}";
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{member.Url.TrimEnd('/')}/api/stats/overview?{query}");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.MemberCredential);
+        using var request = sync.MemberRequest(member.Url, HttpMethod.Get, $"api/stats/overview?{query}");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RequestTimeout);

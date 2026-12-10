@@ -34,7 +34,6 @@ public enum TopKind
     Domains,
     BlockedDomains,
     Clients,
-    BlockedClients,
 }
 
 /// <summary>Reads the query log and computes stats with SQL aggregations.</summary>
@@ -140,15 +139,22 @@ public sealed class QueryLogStore(Database database, ConfigStore config)
             new { bucketMs, start, to = to.ToUnixTimeMilliseconds() }, cancellationToken: cancellationToken)))
             .ToDictionary(r => r.Bucket);
 
-        // Fill empty buckets so charts have a continuous axis.
-        var result = new List<TimelineBucket>();
-        for (var t = start; t < to.ToUnixTimeMilliseconds(); t += bucketMs)
-        {
-            var row = rows.GetValueOrDefault(t);
-            result.Add(new TimelineBucket(DateTimeOffset.FromUnixTimeMilliseconds(t), row?.Total ?? 0, row?.Blocked ?? 0, row?.Allowed ?? 0));
-        }
+        return BucketStarts(from, to, bucket)
+            .Select(t => rows.GetValueOrDefault(t) is { } row
+                ? new TimelineBucket(DateTimeOffset.FromUnixTimeMilliseconds(t), row.Total, row.Blocked, row.Allowed)
+                : new TimelineBucket(DateTimeOffset.FromUnixTimeMilliseconds(t), 0, 0, 0))
+            .ToList();
+    }
 
-        return result;
+    /// <summary>
+    /// Start of every bucket (Unix ms) from the one holding <paramref name="from"/> up to <paramref name="to"/>,
+    /// empty ones included, so charts get a continuous axis and instances' buckets line up.
+    /// </summary>
+    public static IEnumerable<long> BucketStarts(DateTimeOffset from, DateTimeOffset to, TimeSpan bucket)
+    {
+        var bucketMs = (long)bucket.TotalMilliseconds;
+        for (var t = from.ToUnixTimeMilliseconds() / bucketMs * bucketMs; t < to.ToUnixTimeMilliseconds(); t += bucketMs)
+            yield return t;
     }
 
     public async Task<IReadOnlyList<TopItem>> TopAsync(
@@ -159,7 +165,6 @@ public sealed class QueryLogStore(Database database, ConfigStore config)
             TopKind.Domains => ("name", $"status IN {AllowedStatuses}"),
             TopKind.BlockedDomains => ("name", $"status IN {BlockedStatuses}"),
             TopKind.Clients => ("client", "1 = 1"),
-            TopKind.BlockedClients => ("client", $"status IN {BlockedStatuses}"),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
 

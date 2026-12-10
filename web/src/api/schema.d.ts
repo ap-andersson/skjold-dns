@@ -1413,7 +1413,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Totals for the last N hours (default 24) */
+        /** Totals for the last N hours (default 24). Handy for widgets; the overview has everything else. */
         get: {
             parameters: {
                 query?: {
@@ -1432,161 +1432,6 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["StatsSummary"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/stats/timeline": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Queries over time, in buckets (default 10 minutes) */
-        get: {
-            parameters: {
-                query?: {
-                    hours?: number;
-                    bucketMinutes?: number;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["TimelineBucket"][];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/stats/top": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Top domains, blocked domains or clients */
-        get: {
-            parameters: {
-                query?: {
-                    kind?: components["schemas"]["TopKind"];
-                    hours?: number;
-                    limit?: number;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["TopItem"][];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/stats/query-types": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Queries per record type */
-        get: {
-            parameters: {
-                query?: {
-                    hours?: number;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CountByName"][];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/stats/upstreams": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Where answers came from (upstream, or blocked) */
-        get: {
-            parameters: {
-                query?: {
-                    hours?: number;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CountByName"][];
                     };
                 };
             };
@@ -1912,7 +1757,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a one-time join code (valid 10 minutes) for adding an instance */
+        /** Make a one-time join code (valid 10 minutes) for adding an instance. Needs a login; API keys can't. */
         post: {
             parameters: {
                 query?: never;
@@ -1955,7 +1800,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove an instance from the group. Its credential stops working; DNS on it keeps running with its last copy. */
+        /** Remove an instance from the group. Its credential stops working; DNS on it keeps running with its last copy. Needs a login; API keys can't. */
         delete: {
             parameters: {
                 query?: never;
@@ -1967,12 +1812,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Service Unavailable */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -2396,6 +2243,8 @@ export interface components {
              * @default 7
              */
             queryLogRetentionDays: number;
+            /** Format: int32 */
+            maxConcurrentQueries: null | number;
         };
         InstanceResponse: {
             /** Format: uuid */
@@ -2412,6 +2261,8 @@ export interface components {
             /** Format: int64 */
             term: number;
             superseded: null | components["schemas"]["SupersededInfo"];
+            /** Format: int32 */
+            maxConcurrentQueries: number;
         };
         /** @enum {unknown} */
         InstanceRole: "Primary" | "Replica";
@@ -2571,7 +2422,7 @@ export interface components {
         /** @enum {unknown} */
         QueryLogPrivacy: "Everything" | "HideDomains" | "HideDomainsAndClients";
         /** @enum {unknown} */
-        QueryStatus: "Forwarded" | "Allowed" | "Blocked" | "BlockedCname" | "Failed" | "Invalid" | "Local";
+        QueryStatus: "Forwarded" | "Allowed" | "Blocked" | "BlockedCname" | "Failed" | "Invalid" | "Local" | "RateLimited";
         Rule: {
             /** Format: int64 */
             id: number;
@@ -2719,6 +2570,8 @@ export interface components {
             /** Format: int32 */
             cacheMaxTtl: number;
             cachePrefetch: boolean;
+            /** Format: int32 */
+            rateLimitPerSecond: number;
             queryLogPrivacy: components["schemas"]["QueryLogPrivacy"];
         };
         TimelineBucket: {
@@ -2736,8 +2589,6 @@ export interface components {
             /** Format: int64 */
             count: number;
         };
-        /** @enum {unknown} */
-        TopKind: "Domains" | "BlockedDomains" | "Clients" | "BlockedClients" | null;
     };
     responses: never;
     parameters: never;

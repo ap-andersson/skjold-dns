@@ -35,19 +35,19 @@ public sealed class FilterSnapshot
     public FilterDecision Evaluate(string name)
     {
         if (_allowRules.Match(name) is { } allowRule)
-            return new FilterDecision(FilterAction.Allowed, FilterSource.Rule, allowRule, name);
+            return new FilterDecision(FilterAction.Allowed, FilterSource.Rule, allowRule);
         foreach (var list in _allowLists)
             if (list.Domains.Matches(name) || list.Exceptions.Matches(name))
-                return new FilterDecision(FilterAction.Allowed, FilterSource.List, list.Id, name);
+                return new FilterDecision(FilterAction.Allowed, FilterSource.List, list.Id);
         foreach (var list in _blockLists)
             if (list.Exceptions.Matches(name))
-                return new FilterDecision(FilterAction.Allowed, FilterSource.List, list.Id, name);
+                return new FilterDecision(FilterAction.Allowed, FilterSource.List, list.Id);
 
         if (_blockRules.Match(name) is { } blockRule)
-            return new FilterDecision(FilterAction.Blocked, FilterSource.Rule, blockRule, name);
+            return new FilterDecision(FilterAction.Blocked, FilterSource.Rule, blockRule);
         foreach (var list in _blockLists)
             if (list.Domains.Matches(name))
-                return new FilterDecision(FilterAction.Blocked, FilterSource.List, list.Id, name);
+                return new FilterDecision(FilterAction.Blocked, FilterSource.List, list.Id);
 
         return FilterDecision.NoMatch;
     }
@@ -57,15 +57,15 @@ public sealed class FilterSnapshot
     {
         var result = new List<FilterDecision>();
         foreach (var id in _allowRules.MatchAll(name))
-            result.Add(new FilterDecision(FilterAction.Allowed, FilterSource.Rule, id, name));
+            result.Add(new FilterDecision(FilterAction.Allowed, FilterSource.Rule, id));
         foreach (var list in _allowLists.Concat(_blockLists))
             if ((list.Type == ListType.Allow && list.Domains.Matches(name)) || list.Exceptions.Matches(name))
-                result.Add(new FilterDecision(FilterAction.Allowed, FilterSource.List, list.Id, name));
+                result.Add(new FilterDecision(FilterAction.Allowed, FilterSource.List, list.Id));
         foreach (var id in _blockRules.MatchAll(name))
-            result.Add(new FilterDecision(FilterAction.Blocked, FilterSource.Rule, id, name));
+            result.Add(new FilterDecision(FilterAction.Blocked, FilterSource.Rule, id));
         foreach (var list in _blockLists)
             if (list.Domains.Matches(name))
-                result.Add(new FilterDecision(FilterAction.Blocked, FilterSource.List, list.Id, name));
+                result.Add(new FilterDecision(FilterAction.Blocked, FilterSource.List, list.Id));
         return result;
     }
 
@@ -130,18 +130,9 @@ public sealed class FilterSnapshot
             if (_exact.TryGetValue(name, out var id))
                 return id;
             if (_wildcard.Count > 0)
-            {
-                ReadOnlySpan<char> suffix = name;
-                while (true)
-                {
+                foreach (var suffix in new DomainSuffixes(name))
                     if (_wildcardLookup.TryGetValue(suffix, out id))
                         return id;
-                    var dot = suffix.IndexOf('.');
-                    if (dot < 0)
-                        break;
-                    suffix = suffix[(dot + 1)..];
-                }
-            }
 
             foreach (var (regexId, regex) in _regexes)
                 if (SafeIsMatch(regex, name))
@@ -149,24 +140,18 @@ public sealed class FilterSnapshot
             return null;
         }
 
-        public IEnumerable<long> MatchAll(string name)
+        public List<long> MatchAll(string name)
         {
+            var ids = new List<long>();
             if (_exact.TryGetValue(name, out var id))
-                yield return id;
-            var suffix = name;
-            while (true)
-            {
-                if (_wildcard.TryGetValue(suffix, out id))
-                    yield return id;
-                var dot = suffix.IndexOf('.');
-                if (dot < 0)
-                    break;
-                suffix = suffix[(dot + 1)..];
-            }
-
+                ids.Add(id);
+            foreach (var suffix in new DomainSuffixes(name))
+                if (_wildcardLookup.TryGetValue(suffix, out id))
+                    ids.Add(id);
             foreach (var (regexId, regex) in _regexes)
                 if (SafeIsMatch(regex, name))
-                    yield return regexId;
+                    ids.Add(regexId);
+            return ids;
         }
 
         private static bool SafeIsMatch(Regex regex, string name)

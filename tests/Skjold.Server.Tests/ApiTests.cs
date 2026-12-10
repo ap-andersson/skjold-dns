@@ -30,6 +30,21 @@ public sealed class ApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Questions_handled_at_once_is_a_per_instance_choice_that_reaches_dns()
+    {
+        var instance = await _client.GetJson<InstanceResponse>("/api/instance");
+        Assert.Equal(1024, instance!.MaxConcurrentQueries);
+
+        var saved = await (await _client.PutJson("/api/instance", new InstanceInput(instance.Name, null, 7, 2048))).Read<InstanceResponse>();
+        Assert.Equal(2048, saved!.MaxConcurrentQueries);
+        Assert.Equal(512, _factory.Get<Skjold.Dns.Server.IDnsSettingsProvider>().Current.MaxWaitingPerClient);
+
+        // Left out: unchanged. Not one of the choices: refused.
+        Assert.Equal(2048, (await (await _client.PutJson("/api/instance", new InstanceInput("renamed", null))).Read<InstanceResponse>())!.MaxConcurrentQueries);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PutJson("/api/instance", new InstanceInput("renamed", null, 7, 3000))).StatusCode);
+    }
+
+    [Fact]
     public async Task Rule_blocks_dns_query_immediately_and_is_logged()
     {
         var response = await _client.PostJson("/api/rules", new RuleInput(ListType.Block, RuleMatch.Exact, "*.Ads.Example.com"));
@@ -51,10 +66,9 @@ public sealed class ApiTests : IDisposable
 
         var summary = await _client.GetJson<StatsSummary>("/api/stats/summary");
         Assert.Equal(1, summary!.BlockedQueries);
-        var top = await _client.GetJson<List<TopItem>>("/api/stats/top?kind=BlockedDomains");
-        Assert.Equal("tracker.ads.example.com", Assert.Single(top!).Name);
-        var timeline = await _client.GetJson<List<TimelineBucket>>("/api/stats/timeline?hours=1&bucketMinutes=5");
-        Assert.Equal(1, timeline!.Sum(b => b.Blocked));
+        var overview = await _client.GetJson<OverviewStats>("/api/stats/overview?hours=1");
+        Assert.Equal("tracker.ads.example.com", Assert.Single(overview!.TopBlocked).Name);
+        Assert.Equal(1, overview.Timeline.Sum(b => b.Blocked));
     }
 
     [Fact]

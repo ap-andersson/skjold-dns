@@ -178,6 +178,52 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_upstream_answer_larger_than_the_client_allows_is_fetched_over_tcp()
+    {
+        // The client allows 512 bytes; the upstream sends ~700 over UDP. Skjold fetches it over TCP and caches it,
+        // and the UDP client gets a truncated answer, so it asks again over TCP.
+        var overUdp = await QueryUdp("rude.example.com");
+        Assert.True(overUdp.IsTruncated);
+        Assert.Equal(2, _fakeUpstream.Count("rude.example.com")); // UDP, then TCP
+
+        var overTcp = await QueryTcp("rude.example.com");
+        Assert.Equal(40, overTcp.AnswerRecords.Count);
+        Assert.Equal(2, _fakeUpstream.Count("rude.example.com")); // from the cache
+    }
+
+    [Fact]
+    public async Task When_no_place_is_free_udp_queries_are_dropped_and_tcp_gets_servfail()
+    {
+        var places = 0;
+        var processor = new QueryProcessor(_filter, _settings, new UpstreamForwarder(), _log);
+        await using var full = new DnsListener(processor, new DnsListenerOptions
+        {
+            Address = IPAddress.Loopback, Port = 0, MaxConcurrentQueries = () => places,
+        });
+        full.Start();
+
+        using var udp = new UdpClient(AddressFamily.InterNetwork);
+        udp.Connect(full.UdpEndPoint!);
+        await udp.SendAsync(ArSoft.Query("www.example.com"), TestContext.Current.CancellationToken);
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        wait.CancelAfter(TimeSpan.FromMilliseconds(300));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await udp.ReceiveAsync(wait.Token));
+
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(full.TcpEndPoint!, TestContext.Current.CancellationToken);
+        var stream = tcp.GetStream();
+        await DnsTcp.WriteMessageAsync(stream, ArSoft.Query("www.example.com"), TestContext.Current.CancellationToken);
+        var busy = await DnsTcp.ReadMessageAsync(stream, TestContext.Current.CancellationToken);
+        Assert.Equal(DnsRCode.ServFail, DnsHeader.Read(busy!).RCode);
+
+        // The limit is read for every query, so a new value applies right away.
+        places = 1;
+        await udp.SendAsync(ArSoft.Query("www.example.com"), TestContext.Current.CancellationToken);
+        var answer = await udp.ReceiveAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(DnsRCode.NoError, DnsHeader.Read(answer.Buffer).RCode);
+    }
+
+    [Fact]
     public async Task Garbage_gets_formerr_or_nothing()
     {
         using var client = new UdpClient(AddressFamily.InterNetwork);
@@ -324,7 +370,10 @@ public sealed class EndToEndTests : IAsyncLifetime
         }
     }
 
-    /// <summary>Answers A 192.0.2.1; CNAMEs cloaked.* to a blocked tracker; big.* is too large for UDP.</summary>
+    /// <summary>
+    /// Answers A 192.0.2.1; CNAMEs cloaked.* to a blocked tracker; big.* is too large for UDP; rude.* sends its
+    /// large answer over UDP anyway.
+    /// </summary>
     private sealed class FakeUpstream : IDnsRequestHandler
     {
         private readonly ConcurrentDictionary<string, int> _counts = new();
@@ -342,6 +391,14 @@ public sealed class EndToEndTests : IAsyncLifetime
                 return Task.FromResult<byte[]?>(ArSoft.CnameResponse(bytes, ["tracker.bad.example"], IPAddress.Parse("192.0.2.66")));
 
             var response = query.CreateResponseInstance();
+            if (name.StartsWith("rude."))
+            {
+                // Ignores the client's size limit, even over UDP.
+                for (var i = 0; i < 40; i++)
+                    response.AnswerRecords.Add(new ARecord(query.Questions[0].Name, 60, IPAddress.Parse($"198.51.100.{i + 1}")));
+                return Task.FromResult<byte[]?>(ArSoft.Encode(response));
+            }
+
             if (name.StartsWith("big."))
             {
                 if (context.Protocol == DnsProtocol.Udp)

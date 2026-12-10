@@ -27,7 +27,7 @@ public static class StatusEndpoints
                 AppVersion,
                 StartedAt,
                 new InstanceSummary(config.InstanceId, config.Local.Name, config.Local.Role, config.Version),
-                new BlockingStatus(IsBlockingActive(settings, time), settings.BlockingEnabled, settings.BlockingDisabledUntil),
+                new BlockingStatus(settings.IsBlockingActive(time.GetUtcNow()), settings.BlockingEnabled, settings.BlockingDisabledUntil),
                 new FilterStatus(
                     engine.Current.BlockedDomainCount,
                     config.Adlists.Count(a => a.Enabled),
@@ -57,12 +57,9 @@ public static class StatusEndpoints
             var until = !request.Enabled && request.DurationSeconds is { } seconds ? time.GetUtcNow().AddSeconds(seconds) : (DateTimeOffset?)null;
             await config.UpdateSettingsAsync(config.Settings with { BlockingEnabled = request.Enabled, BlockingDisabledUntil = until });
             var settings = config.Settings;
-            return Results.Ok(new BlockingStatus(IsBlockingActive(settings, time), settings.BlockingEnabled, settings.BlockingDisabledUntil));
+            return Results.Ok(new BlockingStatus(settings.IsBlockingActive(time.GetUtcNow()), settings.BlockingEnabled, settings.BlockingDisabledUntil));
         }).GroupWrite().Produces<BlockingStatus>().WithSummary("Enable or disable blocking, optionally for a limited time");
     }
-
-    private static bool IsBlockingActive(SyncedSettings settings, TimeProvider time) =>
-        settings.BlockingEnabled || (settings.BlockingDisabledUntil is { } until && time.GetUtcNow() >= until);
 
     private static CacheStatus CacheStatusOf(DnsCache cache, SyncedSettings settings)
     {

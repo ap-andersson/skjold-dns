@@ -7,7 +7,8 @@ namespace Skjold.Server.Services;
 
 /// <summary>Runs the UDP/TCP DNS listener for the lifetime of the app.</summary>
 public sealed class DnsHostedService(
-    QueryProcessor processor, IOptions<SkjoldOptions> options, ILogger<DnsListener> listenerLogger) : IHostedService
+    QueryProcessor processor, IDnsSettingsProvider settings, IOptions<SkjoldOptions> options, ILogger<DnsListener> listenerLogger)
+    : IHostedService
 {
     public DnsListener? Listener { get; private set; }
 
@@ -21,6 +22,7 @@ public sealed class DnsHostedService(
         {
             Address = IPAddress.Parse(dns.Address),
             Port = dns.Port,
+            MaxConcurrentQueries = () => settings.Current.MaxConcurrentQueries,
         }, listenerLogger);
         Listener.Start();
         return Task.CompletedTask;

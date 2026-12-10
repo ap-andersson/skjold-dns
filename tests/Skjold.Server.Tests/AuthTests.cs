@@ -89,6 +89,13 @@ public sealed class AuthTests : IDisposable
             (await writer.PutAsync("/api/auth/password", System.Net.Http.Json.JsonContent.Create(new ChangePasswordRequest(SkjoldFactory.AdminPassword, "new-password-2")),
                 TestContext.Current.CancellationToken)).StatusCode);
 
+        // Nor add or remove instances: a joining instance gets the password hash, the keys and a member credential.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await writer.PostAsync("/api/instances/join-codes", null, TestContext.Current.CancellationToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await writer.DeleteAsync($"/api/instances/{Guid.NewGuid()}", TestContext.Current.CancellationToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/instances/join-codes", null, TestContext.Current.CancellationToken)).StatusCode);
+
         Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/auth/keys/{readKey.Info.Id}", TestContext.Current.CancellationToken)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await reader.GetAsync("/api/status", TestContext.Current.CancellationToken)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await KeyClient(fullKey.Key + "x").GetAsync("/api/status", TestContext.Current.CancellationToken)).StatusCode);

@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using Dapper;
 using Skjold.Server.Data;
 
@@ -110,11 +109,11 @@ public sealed class AuthStore(Database database, TimeProvider time, ConfigStore 
     public async Task<(string Secret, ApiKeyInfo Info)> CreateKeyAsync(string name, ApiKeyAccess access)
     {
         var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(5));
-        var secret = Base64Url(RandomNumberGenerator.GetBytes(32));
+        var secret = BearerSecret.New();
         var now = time.GetUtcNow();
         await WriteAsync(connection => connection.ExecuteAsync(
             "INSERT INTO api_keys (id, name, access, secret_hash, created_at) VALUES (@id, @name, @access, @hash, @now)",
-            new { id, name, access = (int)access, hash = HashSecret(secret), now = now.ToUnixTimeMilliseconds() }));
+            new { id, name, access = (int)access, hash = BearerSecret.Hash(secret), now = now.ToUnixTimeMilliseconds() }));
         await config.BumpVersionAsync();
         return ($"{KeyPrefix}{id}.{secret}", Keys.Single(k => k.Id == id));
     }
@@ -131,14 +130,10 @@ public sealed class AuthStore(Database database, TimeProvider time, ConfigStore 
     /// <summary>Checks a presented key ("skj_id.secret"). Returns the key, or null when it's unknown or wrong.</summary>
     public ApiKeyInfo? Validate(string presented)
     {
-        if (!presented.StartsWith(KeyPrefix, StringComparison.Ordinal))
+        if (!BearerSecret.TrySplit(presented, KeyPrefix, out var id, out var secret))
             return null;
-        var dot = presented.IndexOf('.');
-        if (dot < 0)
-            return null;
-        var id = presented[KeyPrefix.Length..dot];
         var key = _state.Keys.FirstOrDefault(k => k.Info.Id == id);
-        if (key is null || !CryptographicOperations.FixedTimeEquals(HashSecret(presented[(dot + 1)..]), key.SecretHash))
+        if (key is null || !BearerSecret.Matches(secret, key.SecretHash))
             return null;
 
         var now = time.GetUtcNow();
@@ -160,12 +155,7 @@ public sealed class AuthStore(Database database, TimeProvider time, ConfigStore 
         }
     }
 
-    private static byte[] HashSecret(string secret) => SHA256.HashData(Encoding.UTF8.GetBytes(secret));
-
-    private static string NewStamp() => Base64Url(RandomNumberGenerator.GetBytes(12));
-
-    private static string Base64Url(byte[] bytes) =>
-        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    private static string NewStamp() => BearerSecret.Random(12);
 
     private static Task SetKv(Microsoft.Data.Sqlite.SqliteConnection connection, string key, string value,
         System.Data.Common.DbTransaction? transaction = null) =>

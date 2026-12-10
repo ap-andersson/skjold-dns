@@ -38,7 +38,7 @@ public enum FilterSource
     LocalRecord = 3,
 }
 
-public readonly record struct FilterDecision(FilterAction Action, FilterSource Source, long SourceId, string? MatchedName = null)
+public readonly record struct FilterDecision(FilterAction Action, FilterSource Source, long SourceId)
 {
     public static readonly FilterDecision NoMatch = new(FilterAction.None, FilterSource.None, 0);
     public bool IsBlocked => Action == FilterAction.Blocked;

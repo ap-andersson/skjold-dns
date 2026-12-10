@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
@@ -9,7 +8,7 @@ using Skjold.Dns.Protocol;
 
 namespace Skjold.Dns.Upstream;
 
-public sealed record UpstreamResponse(byte[] Message, UpstreamServer Server, TimeSpan Elapsed);
+public sealed record UpstreamResponse(byte[] Message, UpstreamServer Server);
 
 public interface IUpstreamForwarder
 {
@@ -28,7 +27,12 @@ public interface IUpstreamForwarder
 /// </summary>
 public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null) : IUpstreamForwarder
 {
-    private const int MaxUdpResponse = 65535;
+    /// <summary>
+    /// The most room kept for one UDP answer. Answers are as large as the client allows (its EDNS size: usually
+    /// 1232, sometimes 4096, 512 without EDNS), and the query goes upstream unchanged, so the upstream keeps to it.
+    /// Larger answers come back truncated, or (from an upstream that ignores the limit) are fetched over TCP.
+    /// </summary>
+    private const int MaxUdpBuffer = 4096;
     private readonly ILogger _logger = logger ?? NullLogger<UpstreamForwarder>.Instance;
 
     public async Task<UpstreamResponse?> ForwardAsync(
@@ -37,17 +41,16 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null)
     {
         foreach (var server in servers)
         {
-            var stopwatch = Stopwatch.StartNew();
             try
             {
-                var response = await QueryUdpAsync(query, parsed, server, timeout, cancellationToken);
-                if (response is not null && clientUsesTcp && DnsHeader.Read(response).IsTruncated)
+                var (response, tooLarge) = await QueryUdpAsync(query, parsed, server, timeout, cancellationToken);
+                if (tooLarge || (response is not null && clientUsesTcp && DnsHeader.Read(response).IsTruncated))
                     response = await QueryTcpAsync(query, parsed, server, timeout, cancellationToken);
                 if (response is null)
                     continue;
 
                 DnsHeader.WriteId(response, parsed.Id);
-                return new UpstreamResponse(response, server, stopwatch.Elapsed);
+                return new UpstreamResponse(response, server);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -62,7 +65,8 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null)
         return null;
     }
 
-    private static async Task<byte[]?> QueryUdpAsync(
+    /// <summary>The answer, or null on timeout. TooLarge: the answer didn't fit the room the client allows (ask over TCP).</summary>
+    private static async Task<(byte[]? Response, bool TooLarge)> QueryUdpAsync(
         ReadOnlyMemory<byte> query, DnsQuery parsed, UpstreamServer server, TimeSpan timeout, CancellationToken cancellationToken)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -76,7 +80,8 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null)
         DnsHeader.WriteId(outgoing, id);
         await socket.SendAsync(outgoing, SocketFlags.None, timeoutCts.Token);
 
-        var buffer = ArrayPool<byte>.Shared.Rent(MaxUdpResponse);
+        var allowed = Math.Min(parsed.MaxUdpResponseSize, MaxUdpBuffer);
+        var buffer = ArrayPool<byte>.Shared.Rent(allowed);
         try
         {
             while (true)
@@ -88,12 +93,19 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null)
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
-                    return null; // timed out
+                    return (null, false); // timed out
                 }
 
                 var response = buffer.AsSpan(0, received);
+                // A full buffer may hold a cut-off answer (the rest of the packet is dropped); fetch it whole over TCP.
+                if (received > allowed || received == buffer.Length)
+                {
+                    if (received >= DnsHeader.Size && DnsHeader.ReadId(response) == id)
+                        return (null, true);
+                    continue;
+                }
                 if (IsMatchingResponse(response, id, parsed))
-                    return response.ToArray();
+                    return (response.ToArray(), false);
                 // Otherwise: a stray or spoofed packet, keep waiting.
             }
         }

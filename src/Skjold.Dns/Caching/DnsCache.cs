@@ -33,7 +33,7 @@ public sealed record CacheOptions(int MaxEntries = 10_000, uint MinTtl = 0, uint
 /// The entry is in the last 10% of its lifetime and nobody has started refreshing it yet. Only one caller per
 /// entry gets true; that caller should refresh the entry in the background.
 /// </param>
-public sealed record CachedAnswer(byte[] Message, IReadOnlyList<string> CanonicalNames, string Upstream, uint RemainingTtl, bool ShouldPrefetch = false);
+public sealed record CachedAnswer(byte[] Message, IReadOnlyList<string> CanonicalNames, bool ShouldPrefetch = false);
 
 public sealed record CacheStats(int Entries, long Hits, long Misses, long Inserts, long Evictions, long Prefetches = 0)
 {
@@ -94,12 +94,12 @@ public sealed class DnsCache(TimeProvider? time = null)
         var prefetch = remaining <= entry.Lifetime * PrefetchWindow && entry.TryClaimPrefetch();
 
         Interlocked.Increment(ref _hits);
-        answer = new CachedAnswer(message, entry.CanonicalNames, entry.Upstream, remaining, prefetch);
+        answer = new CachedAnswer(message, entry.CanonicalNames, prefetch);
         return true;
     }
 
     /// <summary>Stores a response if it is cacheable. Returns true when it was stored.</summary>
-    public bool Store(CacheKey key, ReadOnlySpan<byte> response, DnsResponseInfo info, string upstream, CacheOptions options)
+    public bool Store(CacheKey key, ReadOnlySpan<byte> response, DnsResponseInfo info, CacheOptions options)
     {
         if (options.MaxEntries <= 0 || info.Header.IsTruncated)
             return false;
@@ -129,7 +129,7 @@ public sealed class DnsCache(TimeProvider? time = null)
         }
 
         var now = _time.GetTimestamp();
-        var entry = new Entry(message, ttls, now, effectiveLifetime, info.CanonicalNames, upstream) { LastUsed = now };
+        var entry = new Entry(message, ttls, now, effectiveLifetime, info.CanonicalNames) { LastUsed = now };
 
         if (Volatile.Read(ref _count) >= options.MaxEntries)
             MakeRoom(options.MaxEntries);
@@ -187,14 +187,13 @@ public sealed class DnsCache(TimeProvider? time = null)
         }
     }
 
-    private sealed class Entry(byte[] message, (int Offset, uint Ttl)[] ttls, long storedAt, uint lifetime, IReadOnlyList<string> canonicalNames, string upstream)
+    private sealed class Entry(byte[] message, (int Offset, uint Ttl)[] ttls, long storedAt, uint lifetime, IReadOnlyList<string> canonicalNames)
     {
         public byte[] Message { get; } = message;
         public (int Offset, uint Ttl)[] Ttls { get; } = ttls;
         public long StoredAt { get; } = storedAt;
         public uint Lifetime { get; } = lifetime;
         public IReadOnlyList<string> CanonicalNames { get; } = canonicalNames;
-        public string Upstream { get; } = upstream;
         public long LastUsed { get; set; }
 
         private int _prefetchClaimed;

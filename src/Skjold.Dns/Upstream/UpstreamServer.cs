@@ -32,7 +32,4 @@ public sealed record UpstreamServer(IPEndPoint EndPoint)
 
         return false;
     }
-
-    public static UpstreamServer Parse(string value) =>
-        TryParse(value, out var server) ? server : throw new FormatException($"Invalid upstream '{value}'");
 }

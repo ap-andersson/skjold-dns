@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Skjold.Dns.Protocol;
 using Skjold.Dns.Upstream;
 
 namespace Skjold.Dns.Server;
@@ -12,7 +13,11 @@ public sealed record DnsListenerOptions
     /// <summary>Address to bind. <see cref="IPAddress.IPv6Any"/> listens dual-stack on IPv4 and IPv6.</summary>
     public IPAddress Address { get; init; } = IPAddress.IPv6Any;
     public int Port { get; init; } = 53;
-    public int MaxConcurrentQueries { get; init; } = 1024;
+    /// <summary>
+    /// Most queries handled at once (mostly ones waiting for an upstream). Read for every query, so a new value
+    /// applies right away. When full, new UDP queries are dropped and TCP queries get SERVFAIL.
+    /// </summary>
+    public Func<int> MaxConcurrentQueries { get; init; } = () => DnsSettings.DefaultMaxConcurrentQueries;
     public TimeSpan TcpIdleTimeout { get; init; } = TimeSpan.FromSeconds(10);
     public int MaxQueriesPerTcpConnection { get; init; } = 100;
 }
@@ -24,7 +29,7 @@ public sealed class DnsListener(IDnsRequestHandler handler, DnsListenerOptions o
     private const int MaxUdpRequest = 4096;
 
     private readonly ILogger _logger = logger ?? NullLogger<DnsListener>.Instance;
-    private readonly SemaphoreSlim _concurrency = new(options.MaxConcurrentQueries);
+    private int _inFlight;
     private readonly CancellationTokenSource _stopping = new();
     private Socket? _udp;
     private TcpListener? _tcp;
@@ -86,7 +91,7 @@ public sealed class DnsListener(IDnsRequestHandler handler, DnsListenerOptions o
                 continue;
             }
 
-            if (!_concurrency.Wait(0))
+            if (!TryEnter())
             {
                 ArrayPool<byte>.Shared.Return(buffer);
                 _logger.LogWarning("Dropping UDP query: too many queries in flight");
@@ -117,7 +122,7 @@ public sealed class DnsListener(IDnsRequestHandler handler, DnsListenerOptions o
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
-            _concurrency.Release();
+            Interlocked.Decrement(ref _inFlight);
         }
     }
 
@@ -161,15 +166,22 @@ public sealed class DnsListener(IDnsRequestHandler handler, DnsListenerOptions o
                 if (request is null)
                     return;
 
-                await _concurrency.WaitAsync(token);
                 byte[]? response;
-                try
+                if (!TryEnter())
                 {
-                    response = await handler.HandleAsync(request, context, token);
+                    _logger.LogWarning("Answering TCP query with SERVFAIL: too many queries in flight");
+                    response = DnsResponseBuilder.Error(request, DnsRCode.ServFail) is { Length: > 0 } busy ? busy : null;
                 }
-                finally
+                else
                 {
-                    _concurrency.Release();
+                    try
+                    {
+                        response = await handler.HandleAsync(request, context, token);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref _inFlight);
+                    }
                 }
 
                 if (response is null)
@@ -185,6 +197,15 @@ public sealed class DnsListener(IDnsRequestHandler handler, DnsListenerOptions o
         {
             _logger.LogWarning(ex, "Error handling TCP connection from {Client}", remote);
         }
+    }
+
+    /// <summary>Takes one of the in-flight places, if one is free.</summary>
+    private bool TryEnter()
+    {
+        if (Interlocked.Increment(ref _inFlight) <= options.MaxConcurrentQueries())
+            return true;
+        Interlocked.Decrement(ref _inFlight);
+        return false;
     }
 
     private static string ClientName(IPAddress address) =>

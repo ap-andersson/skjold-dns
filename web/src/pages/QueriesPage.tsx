@@ -16,7 +16,7 @@ const RESULT_FILTERS: { value: string; label: string; status?: string }[] = [
   { value: "all", label: "All results" },
   { value: "stopped", label: "Stopped", status: "Blocked,BlockedCname" },
   { value: "through", label: "Let through", status: "Forwarded,Allowed,Local" },
-  { value: "failed", label: "No answer or invalid", status: "Failed,Invalid" },
+  { value: "failed", label: "No answer, invalid or rate limited", status: "Failed,Invalid,RateLimited" },
 ];
 
 export function QueriesPage() {

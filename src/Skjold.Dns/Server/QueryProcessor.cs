@@ -35,6 +35,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
     private readonly Histogram<double> _duration;
     private readonly LocalRecordEngine? _localRecords;
     private readonly DnsCache? _cache;
+    private readonly ClientRateLimiter _rateLimiter;
 
     public const string CacheUpstreamName = "cache";
     public const string LocalUpstreamName = "local";
@@ -52,6 +53,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
         _log = log;
         _logger = logger ?? NullLogger<QueryProcessor>.Instance;
         _time = time ?? TimeProvider.System;
+        _rateLimiter = new ClientRateLimiter(_time);
         var meter = meterFactory?.Create(MeterName) ?? new Meter(MeterName);
         _queries = meter.CreateCounter<long>("skjold.dns.queries", description: "DNS queries handled, by status");
         _duration = meter.CreateHistogram<double>("skjold.dns.query.duration", "ms", "Time to answer a query");
@@ -61,6 +63,11 @@ public sealed class QueryProcessor : IDnsRequestHandler
     {
         var started = Stopwatch.GetTimestamp();
         var now = _time.GetUtcNow();
+        var settings = _settings.Current;
+
+        // Before any work: a flooding client should cost as little as possible.
+        if (_rateLimiter.Check(context.Client, settings.RateLimitPerSecond) is not RateLimitResult.Allowed and var limited)
+            return RateLimited(request, context, now, limited, $"sends more than {settings.RateLimitPerSecond} queries per second", started);
 
         DnsQuery query;
         try
@@ -83,8 +90,6 @@ public sealed class QueryProcessor : IDnsRequestHandler
             Log(now, context, question.Name, question.Type, QueryStatus.Invalid, DnsRCode.NotImp, FilterDecision.NoMatch, null, null, started);
             return DnsResponseBuilder.Error(request.Span, DnsRCode.NotImp);
         }
-
-        var settings = _settings.Current;
 
         // Local records come first: they are names you own, so lists and upstreams never see them.
         if (question.Class == DnsClass.IN && _localRecords?.Current.Lookup(question.Name, question.Type) is { } local)
@@ -128,8 +133,22 @@ public sealed class QueryProcessor : IDnsRequestHandler
             return message;
         }
 
-        var upstream = await _forwarder.ForwardAsync(
-            request, query, settings.Upstreams, context.Protocol == DnsProtocol.Tcp, settings.UpstreamTimeout, cancellationToken);
+        // While the upstream is asked, the query holds one of the listener's in-flight slots; one client may not take too many.
+        var limitWaiting = settings.RateLimitPerSecond > 0;
+        if (limitWaiting && _rateLimiter.TryStartWaiting(context.Client, settings.MaxWaitingPerClient) is not RateLimitResult.Allowed and var full)
+            return RateLimited(request, context, now, full, $"has {settings.MaxWaitingPerClient} queries waiting for an upstream", started);
+
+        UpstreamResponse? upstream;
+        try
+        {
+            upstream = await _forwarder.ForwardAsync(
+                request, query, settings.Upstreams, context.Protocol == DnsProtocol.Tcp, settings.UpstreamTimeout, cancellationToken);
+        }
+        finally
+        {
+            if (limitWaiting)
+                _rateLimiter.StopWaiting(context.Client);
+        }
         if (upstream is null)
         {
             Log(now, context, question.Name, question.Type, QueryStatus.Failed, DnsRCode.ServFail, decision, null, null, started);
@@ -142,7 +161,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
             var info = DnsResponseInfo.Parse(upstream.Message);
             upstreamRCode = info.RCode;
             if (useCache)
-                _cache!.Store(cacheKey, upstream.Message, info, upstream.Server.ToString(), settings.Cache);
+                _cache!.Store(cacheKey, upstream.Message, info, settings.Cache);
             if (inspectCnames && FindBlockedCname(info.CanonicalNames) is ({ } cname, var cnameDecision))
                 return BlockedByCname(request.Span, query, settings, context, now, cname, cnameDecision, upstream.Server.ToString(), started);
         }
@@ -153,7 +172,10 @@ public sealed class QueryProcessor : IDnsRequestHandler
         }
 
         Log(now, context, question.Name, question.Type, status, upstreamRCode, decision, null, upstream.Server.ToString(), started);
-        return upstream.Message;
+        // An answer fetched over TCP (or from an upstream that ignored the client's limit) may be too large for UDP.
+        return context.Protocol == DnsProtocol.Udp && upstream.Message.Length > query.MaxUdpResponseSize
+            ? DnsResponseBuilder.Truncated(request.Span, query, upstreamRCode)
+            : upstream.Message;
     }
 
     /// <summary>
@@ -174,7 +196,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
                 if (upstream is null)
                     return;
                 var info = DnsResponseInfo.Parse(upstream.Message);
-                if (_cache!.Store(key, upstream.Message, info, upstream.Server.ToString(), settings.Cache))
+                if (_cache!.Store(key, upstream.Message, info, settings.Cache))
                     _cache.CountPrefetch();
             }
             catch (Exception ex)
@@ -213,6 +235,35 @@ public sealed class QueryProcessor : IDnsRequestHandler
         settings.BlockingMode == BlockingMode.NxDomain
             ? DnsResponseBuilder.NxDomain(request, query)
             : DnsResponseBuilder.NullAddress(request, query, settings.BlockedTtl);
+
+    private byte[]? RateLimited(
+        ReadOnlyMemory<byte> request, DnsRequestContext context, DateTimeOffset now, RateLimitResult result, string reason, long started)
+    {
+        if (request.Length < DnsHeader.Size || DnsHeader.Read(request.Span).IsResponse)
+            return null;
+
+        if (result == RateLimitResult.RefusedAndReport)
+        {
+            // One entry a minute per client, so the query log shows it without filling up.
+            var (name, type) = ("", (ushort)0);
+            try
+            {
+                var question = DnsQuery.Parse(request.Span).Question;
+                (name, type) = (question.Name, question.Type);
+            }
+            catch (DnsFormatException)
+            {
+            }
+            _logger.LogWarning("Client {Client} {Reason}; refusing the excess", context.Client, reason);
+            Log(now, context, name, type, QueryStatus.RateLimited, DnsRCode.Refused, FilterDecision.NoMatch, null, null, started);
+        }
+        else
+        {
+            _queries.Add(1, new KeyValuePair<string, object?>("status", "ratelimited"));
+        }
+
+        return DnsResponseBuilder.Error(request.Span, DnsRCode.Refused);
+    }
 
     private void Log(
         DateTimeOffset timestamp, DnsRequestContext context, string name, ushort type, QueryStatus status, DnsRCode rcode,

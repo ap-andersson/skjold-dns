@@ -30,8 +30,14 @@ public sealed record SyncedSettings
     public int CacheMaxTtl { get; init; } = 86_400;
     /// <summary>Refresh popular answers in the background shortly before they expire.</summary>
     public bool CachePrefetch { get; init; } = true;
+    /// <summary>Most queries per second from one client; the rest are refused (0 = no limit).</summary>
+    public int RateLimitPerSecond { get; init; } = DnsSettings.DefaultRateLimitPerSecond;
     /// <summary>What the query log records about each question.</summary>
     public QueryLogPrivacy QueryLogPrivacy { get; init; } = QueryLogPrivacy.Everything;
+
+    /// <summary>Blocking is on, or was paused and the pause is over.</summary>
+    public bool IsBlockingActive(DateTimeOffset now) =>
+        BlockingEnabled || (BlockingDisabledUntil is { } until && now >= until);
 }
 
 /// <summary>How much the query log keeps. Counts, times, statuses and answers are always kept.</summary>
@@ -71,6 +77,8 @@ public sealed record LocalSettings
     /// <summary>How other instances and browsers can reach this instance, e.g. http://192.168.1.3:8080. Optional.</summary>
     public string? PublicUrl { get; init; }
     public int QueryLogRetentionDays { get; init; } = 7;
+    /// <summary>Most DNS queries this instance handles at once; one of <see cref="DnsSettings.MaxConcurrentQueriesChoices"/>.</summary>
+    public int MaxConcurrentQueries { get; init; } = DnsSettings.DefaultMaxConcurrentQueries;
 }
 
 public sealed record Adlist

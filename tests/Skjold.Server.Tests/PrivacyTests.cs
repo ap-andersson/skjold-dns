@@ -61,8 +61,9 @@ public sealed class PrivacyTests : IDisposable
         var summary = await _client.GetJson<StatsSummary>("/api/stats/summary");
         Assert.Equal(1, summary!.TotalQueries);
         Assert.Equal(0, summary.UniqueDomains);
-        Assert.Empty((await _client.GetJson<List<TopItem>>("/api/stats/top?kind=BlockedDomains"))!);
-        Assert.Single((await _client.GetJson<List<TopItem>>("/api/stats/top?kind=Clients"))!);
+        var overview = await _client.GetJson<OverviewStats>("/api/stats/overview");
+        Assert.Empty(overview!.TopBlocked);
+        Assert.Single(overview.TopClients);
     }
 
     [Fact]
@@ -76,7 +77,7 @@ public sealed class PrivacyTests : IDisposable
         Assert.Equal("", entry.Client);
         var summary = await _client.GetJson<StatsSummary>("/api/stats/summary");
         Assert.Equal((1, 0, 0), (summary!.TotalQueries, summary.UniqueDomains, summary.UniqueClients));
-        Assert.Empty((await _client.GetJson<List<TopItem>>("/api/stats/top?kind=Clients"))!);
+        Assert.Empty((await _client.GetJson<OverviewStats>("/api/stats/overview"))!.TopClients);
     }
 
     [Fact]

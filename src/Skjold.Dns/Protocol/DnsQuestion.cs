@@ -7,8 +7,6 @@ namespace Skjold.Dns.Protocol;
 /// <param name="EndOffset">Offset just after the question section in the original message.</param>
 public sealed record DnsQuestion(string Name, ushort Type, ushort Class, int EndOffset)
 {
-    public string TypeName => DnsType.ToName(Type);
-
     public static DnsQuestion Read(ReadOnlySpan<byte> message, int offset)
     {
         var name = DnsName.Read(message, offset, out var position);
