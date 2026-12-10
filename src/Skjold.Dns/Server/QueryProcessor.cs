@@ -88,7 +88,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
         if (query.Header.Opcode != 0)
         {
             Log(now, context, question.Name, question.Type, QueryStatus.Invalid, DnsRCode.NotImp, FilterDecision.NoMatch, null, null, started);
-            return DnsResponseBuilder.Error(request.Span, DnsRCode.NotImp);
+            return DnsResponseBuilder.Failure(request.Span, query, DnsRCode.NotImp);
         }
 
         // Local records come first: they are names you own, so lists and upstreams never see them.
@@ -119,7 +119,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
             if (upstreams.Count == 0)
             {
                 Log(now, context, question.Name, question.Type, QueryStatus.KeptPrivate, DnsRCode.NXDomain, decision, null, LocalUpstreamName, started);
-                return DnsResponseBuilder.NxDomain(request.Span, query);
+                return DnsResponseBuilder.NxDomain(request.Span, query, settings.LocalRecordTtl);
             }
         }
 
@@ -164,7 +164,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
         if (upstream is null)
         {
             Log(now, context, question.Name, question.Type, QueryStatus.Failed, DnsRCode.ServFail, decision, null, null, started);
-            return DnsResponseBuilder.Error(request.Span, DnsRCode.ServFail);
+            return DnsResponseBuilder.Failure(request.Span, query, DnsRCode.ServFail);
         }
 
         var upstreamRCode = DnsRCode.NoError;
@@ -245,7 +245,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
 
     private static byte[] BuildBlocked(ReadOnlySpan<byte> request, DnsQuery query, DnsSettings settings) =>
         settings.BlockingMode == BlockingMode.NxDomain
-            ? DnsResponseBuilder.NxDomain(request, query)
+            ? DnsResponseBuilder.NxDomain(request, query, settings.BlockedTtl)
             : DnsResponseBuilder.NullAddress(request, query, settings.BlockedTtl);
 
     private byte[]? RateLimited(

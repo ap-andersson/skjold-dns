@@ -3,7 +3,7 @@ using System.Net;
 
 namespace Skjold.Dns.Protocol;
 
-/// <summary>Builds the few responses SkjoldDNS synthesizes itself (blocked answers and errors).</summary>
+/// <summary>Builds the responses SkjoldDNS makes up itself: blocked answers, local records, errors.</summary>
 public static class DnsResponseBuilder
 {
     /// <summary>
@@ -26,17 +26,13 @@ public static class DnsResponseBuilder
         return response;
     }
 
-    /// <summary>NOERROR with no answers (NODATA).</summary>
-    public static byte[] NoData(ReadOnlySpan<byte> query, DnsQuery parsed) => Answer(query, parsed, null, 0);
+    /// <summary>NOERROR with no answers (NODATA), with an SOA so the client may remember that for <paramref name="negativeTtl"/>.</summary>
+    public static byte[] NoData(ReadOnlySpan<byte> query, DnsQuery parsed, uint negativeTtl) =>
+        Build(query, parsed, ResponseFlags(parsed.Header.Flags, DnsRCode.NoError), [], 0, negativeTtl);
 
-    public static byte[] NxDomain(ReadOnlySpan<byte> query, DnsQuery parsed)
-    {
-        var questionLength = parsed.Question.EndOffset - DnsHeader.Size;
-        var response = new byte[DnsHeader.Size + questionLength];
-        new DnsHeader(parsed.Id, ResponseFlags(parsed.Header.Flags, DnsRCode.NXDomain), 1, 0, 0, 0).Write(response);
-        query[DnsHeader.Size..parsed.Question.EndOffset].CopyTo(response.AsSpan(DnsHeader.Size));
-        return response;
-    }
+    /// <summary>"This name doesn't exist", with an SOA so the client may remember that for <paramref name="negativeTtl"/>.</summary>
+    public static byte[] NxDomain(ReadOnlySpan<byte> query, DnsQuery parsed, uint negativeTtl) =>
+        Build(query, parsed, ResponseFlags(parsed.Header.Flags, DnsRCode.NXDomain), [], 0, negativeTtl);
 
     /// <summary>
     /// The "null IP" answer: A → 0.0.0.0, AAAA → ::, anything else → NODATA.
@@ -44,36 +40,10 @@ public static class DnsResponseBuilder
     public static byte[] NullAddress(ReadOnlySpan<byte> query, DnsQuery parsed, uint ttl) =>
         parsed.Question.Type switch
         {
-            DnsType.A when parsed.Question.Class == DnsClass.IN => Answer(query, parsed, IPAddress.Any, ttl),
-            DnsType.AAAA when parsed.Question.Class == DnsClass.IN => Answer(query, parsed, IPAddress.IPv6Any, ttl),
-            _ => NoData(query, parsed),
+            DnsType.A when parsed.Question.Class == DnsClass.IN => Records(query, parsed, [Record.Address(IPAddress.Any)], ttl, authoritative: false),
+            DnsType.AAAA when parsed.Question.Class == DnsClass.IN => Records(query, parsed, [Record.Address(IPAddress.IPv6Any)], ttl, authoritative: false),
+            _ => NoData(query, parsed, ttl),
         };
-
-    /// <summary>A response with at most one address record pointing at the question name.</summary>
-    public static byte[] Answer(ReadOnlySpan<byte> query, DnsQuery parsed, IPAddress? address, uint ttl)
-    {
-        var questionLength = parsed.Question.EndOffset - DnsHeader.Size;
-        var rdataLength = address is null ? 0 : address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 4 : 16;
-        var answerLength = address is null ? 0 : 2 + 2 + 2 + 4 + 2 + rdataLength;
-        var response = new byte[DnsHeader.Size + questionLength + answerLength];
-
-        new DnsHeader(parsed.Id, ResponseFlags(parsed.Header.Flags, DnsRCode.NoError), 1, (ushort)(address is null ? 0 : 1), 0, 0)
-            .Write(response);
-        query[DnsHeader.Size..parsed.Question.EndOffset].CopyTo(response.AsSpan(DnsHeader.Size));
-
-        if (address is not null)
-        {
-            var span = response.AsSpan(DnsHeader.Size + questionLength);
-            BinaryPrimitives.WriteUInt16BigEndian(span, 0xC000 | DnsHeader.Size); // pointer to the question name
-            BinaryPrimitives.WriteUInt16BigEndian(span[2..], rdataLength == 4 ? DnsType.A : DnsType.AAAA);
-            BinaryPrimitives.WriteUInt16BigEndian(span[4..], DnsClass.IN);
-            BinaryPrimitives.WriteUInt32BigEndian(span[6..], ttl);
-            BinaryPrimitives.WriteUInt16BigEndian(span[10..], (ushort)rdataLength);
-            address.TryWriteBytes(span[12..], out _);
-        }
-
-        return response;
-    }
 
     /// <summary>One answer record: its type and already-encoded RDATA. The owner is always the question name.</summary>
     public readonly record struct Record(ushort Type, byte[] Data)
@@ -87,48 +57,93 @@ public static class DnsResponseBuilder
     }
 
     /// <summary>
-    /// A NOERROR response with the given records (possibly none, which is NODATA), all owned by the question name.
-    /// <paramref name="authoritative"/> sets the AA bit, used for local records.
+    /// A NOERROR response with the given records, all owned by the question name. With none it is NODATA, and
+    /// <paramref name="ttl"/> becomes the negative TTL. <paramref name="authoritative"/> sets the AA bit (local records).
     /// </summary>
     public static byte[] Records(ReadOnlySpan<byte> query, DnsQuery parsed, IReadOnlyList<Record> records, uint ttl, bool authoritative)
     {
-        var questionLength = parsed.Question.EndOffset - DnsHeader.Size;
-        var size = DnsHeader.Size + questionLength + records.Sum(r => 12 + r.Data.Length);
-        var response = new byte[size];
-
         var flags = ResponseFlags(parsed.Header.Flags, DnsRCode.NoError);
         if (authoritative)
             flags |= DnsFlags.AA;
-        new DnsHeader(parsed.Id, flags, 1, (ushort)records.Count, 0, 0).Write(response);
+        return Build(query, parsed, flags, records, ttl, records.Count == 0 ? ttl : null);
+    }
+
+    /// <summary>
+    /// An empty response with the TC bit set, telling a UDP client to retry over TCP.
+    /// Used when an answer is larger than the client accepts over UDP.
+    /// </summary>
+    public static byte[] Truncated(ReadOnlySpan<byte> query, DnsQuery parsed, DnsRCode rcode) =>
+        Build(query, parsed, (ushort)(ResponseFlags(parsed.Header.Flags, rcode) | DnsFlags.TC), [], 0, null);
+
+    /// <summary>An error for a query that parsed fine (SERVFAIL, NOTIMP): the question, no records, OPT if it had EDNS.</summary>
+    public static byte[] Failure(ReadOnlySpan<byte> query, DnsQuery parsed, DnsRCode rcode) =>
+        Build(query, parsed, ResponseFlags(parsed.Header.Flags, rcode), [], 0, null);
+
+    /// <summary>The UDP size Skjold advertises in its own OPT records (the usual safe size, avoids fragments).</summary>
+    public const ushort AdvertisedUdpPayloadSize = 1232;
+
+    // Who "owns" the negative answers Skjold makes up. .invalid is reserved, so the names can't clash with real ones.
+    private static readonly byte[] SoaMname = EncodeName("skjold.invalid");
+    private static readonly byte[] SoaRname = EncodeName("hostmaster.skjold.invalid");
+
+    /// <summary>
+    /// Every response for a parsed query: header, the question, answers, an SOA in the authority section when
+    /// <paramref name="negativeTtl"/> is set (RFC 2308: how long "no" may be remembered), and an OPT record when the
+    /// query had one (RFC 6891: a client that speaks EDNS expects it back, or it may assume this server doesn't).
+    /// </summary>
+    private static byte[] Build(ReadOnlySpan<byte> query, DnsQuery parsed, ushort flags, IReadOnlyList<Record> answers, uint ttl, uint? negativeTtl)
+    {
+        var questionLength = parsed.Question.EndOffset - DnsHeader.Size;
+        var soaLength = negativeTtl is null ? 0 : 12 + SoaMname.Length + SoaRname.Length + 20;
+        var optLength = parsed.Edns is null ? 0 : 11;
+        var response = new byte[DnsHeader.Size + questionLength + answers.Sum(r => 12 + r.Data.Length) + soaLength + optLength];
+
+        new DnsHeader(parsed.Id, flags, 1, (ushort)answers.Count, (ushort)(soaLength > 0 ? 1 : 0), (ushort)(optLength > 0 ? 1 : 0))
+            .Write(response);
         query[DnsHeader.Size..parsed.Question.EndOffset].CopyTo(response.AsSpan(DnsHeader.Size));
 
         var position = DnsHeader.Size + questionLength;
-        foreach (var record in records)
+        foreach (var record in answers)
+            position = WriteRecord(response, position, record.Type, ttl, record.Data);
+
+        if (negativeTtl is { } negative)
         {
+            // SOA RDATA: MNAME, RNAME, SERIAL, REFRESH, RETRY, EXPIRE, MINIMUM. Negative caching uses min(TTL, MINIMUM).
+            var rdata = new byte[SoaMname.Length + SoaRname.Length + 20];
+            SoaMname.CopyTo(rdata, 0);
+            SoaRname.CopyTo(rdata, SoaMname.Length);
+            var numbers = rdata.AsSpan(SoaMname.Length + SoaRname.Length);
+            BinaryPrimitives.WriteUInt32BigEndian(numbers, 1);
+            BinaryPrimitives.WriteUInt32BigEndian(numbers[4..], 3600);
+            BinaryPrimitives.WriteUInt32BigEndian(numbers[8..], 600);
+            BinaryPrimitives.WriteUInt32BigEndian(numbers[12..], 86400);
+            BinaryPrimitives.WriteUInt32BigEndian(numbers[16..], negative);
+            position = WriteRecord(response, position, DnsType.SOA, negative, rdata);
+        }
+
+        if (optLength > 0)
+        {
+            // OPT: root name, type 41, class = our UDP size, TTL = extended rcode/version/flags (all 0), no options.
             var span = response.AsSpan(position);
-            BinaryPrimitives.WriteUInt16BigEndian(span, 0xC000 | DnsHeader.Size);
-            BinaryPrimitives.WriteUInt16BigEndian(span[2..], record.Type);
-            BinaryPrimitives.WriteUInt16BigEndian(span[4..], DnsClass.IN);
-            BinaryPrimitives.WriteUInt32BigEndian(span[6..], ttl);
-            BinaryPrimitives.WriteUInt16BigEndian(span[10..], (ushort)record.Data.Length);
-            record.Data.CopyTo(span[12..]);
-            position += 12 + record.Data.Length;
+            span[0] = 0;
+            BinaryPrimitives.WriteUInt16BigEndian(span[1..], DnsType.OPT);
+            BinaryPrimitives.WriteUInt16BigEndian(span[3..], AdvertisedUdpPayloadSize);
         }
 
         return response;
     }
 
-    /// <summary>
-    /// An empty response with the TC bit set, telling a UDP client to retry over TCP.
-    /// Used when a cached answer is larger than the client accepts over UDP.
-    /// </summary>
-    public static byte[] Truncated(ReadOnlySpan<byte> query, DnsQuery parsed, DnsRCode rcode)
+    /// <summary>Writes one record owned by the question name (a pointer to it) and returns the next position.</summary>
+    private static int WriteRecord(byte[] response, int position, ushort type, uint ttl, byte[] data)
     {
-        var questionLength = parsed.Question.EndOffset - DnsHeader.Size;
-        var response = new byte[DnsHeader.Size + questionLength];
-        new DnsHeader(parsed.Id, (ushort)(ResponseFlags(parsed.Header.Flags, rcode) | DnsFlags.TC), 1, 0, 0, 0).Write(response);
-        query[DnsHeader.Size..parsed.Question.EndOffset].CopyTo(response.AsSpan(DnsHeader.Size));
-        return response;
+        var span = response.AsSpan(position);
+        BinaryPrimitives.WriteUInt16BigEndian(span, 0xC000 | DnsHeader.Size);
+        BinaryPrimitives.WriteUInt16BigEndian(span[2..], type);
+        BinaryPrimitives.WriteUInt16BigEndian(span[4..], DnsClass.IN);
+        BinaryPrimitives.WriteUInt32BigEndian(span[6..], ttl);
+        BinaryPrimitives.WriteUInt16BigEndian(span[10..], (ushort)data.Length);
+        data.CopyTo(span[12..]);
+        return position + 12 + data.Length;
     }
 
     /// <summary>Encodes a presentation-format name (lowercase, no trailing dot, \DDD escapes) to wire format.</summary>

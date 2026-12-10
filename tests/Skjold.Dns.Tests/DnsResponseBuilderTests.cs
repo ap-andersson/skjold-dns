@@ -47,9 +47,65 @@ public class DnsResponseBuilderTests
     public void Nxdomain_keeps_question()
     {
         var query = ArSoft.Query("ads.example.com");
-        var response = ArSoft.Decode(DnsResponseBuilder.NxDomain(query, DnsQuery.Parse(query)));
+        var response = ArSoft.Decode(DnsResponseBuilder.NxDomain(query, DnsQuery.Parse(query), 2));
         Assert.Equal(ReturnCode.NxDomain, response.ReturnCode);
         Assert.Equal("ads.example.com.", response.Questions.Single().Name.ToString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Negative_answers_carry_an_soa_with_the_ttl_to_remember_them(bool nxdomain)
+    {
+        var query = ArSoft.Query("ads.example.com", RecordType.Https);
+        var parsed = DnsQuery.Parse(query);
+        var bytes = nxdomain ? DnsResponseBuilder.NxDomain(query, parsed, 30) : DnsResponseBuilder.NullAddress(query, parsed, 30);
+        var response = ArSoft.Decode(bytes);
+
+        Assert.Equal(nxdomain ? ReturnCode.NxDomain : ReturnCode.NoError, response.ReturnCode);
+        Assert.Empty(response.AnswerRecords);
+        var soa = Assert.IsType<SoaRecord>(response.AuthorityRecords.Single());
+        Assert.Equal("ads.example.com.", soa.Name.ToString());
+        Assert.Equal("skjold.invalid.", soa.MasterName.ToString());
+        Assert.Equal(30, soa.TimeToLive);
+        Assert.Equal(30, soa.NegativeCachingTTL);
+        // Our own reader (the one the cache uses) sees the same negative TTL.
+        Assert.Equal(30u, DnsResponseInfo.Parse(bytes).NegativeTtl);
+    }
+
+    [Fact]
+    public void Answers_with_records_have_no_soa_and_empty_local_answers_do()
+    {
+        var query = ArSoft.Query("ads.example.com");
+        Assert.Empty(ArSoft.Decode(DnsResponseBuilder.NullAddress(query, DnsQuery.Parse(query), 2)).AuthorityRecords);
+
+        var aaaa = ArSoft.Query("nas.home.example", RecordType.Aaaa);
+        var empty = ArSoft.Decode(DnsResponseBuilder.Records(aaaa, DnsQuery.Parse(aaaa), [], 60, authoritative: true));
+        Assert.True(empty.IsAuthoritiveAnswer);
+        Assert.Equal(60, Assert.IsType<SoaRecord>(empty.AuthorityRecords.Single()).NegativeCachingTTL);
+    }
+
+    [Fact]
+    public void Opt_is_echoed_only_when_the_query_had_one()
+    {
+        foreach (var edns in new[] { true, false })
+        {
+            var query = ArSoft.Query("ads.example.com", RecordType.A, edns: edns);
+            var parsed = DnsQuery.Parse(query);
+            foreach (var bytes in new[]
+                     {
+                         DnsResponseBuilder.NullAddress(query, parsed, 2),
+                         DnsResponseBuilder.NxDomain(query, parsed, 2),
+                         DnsResponseBuilder.Failure(query, parsed, DnsRCode.ServFail),
+                         DnsResponseBuilder.Truncated(query, parsed, DnsRCode.NoError),
+                     })
+            {
+                var response = ArSoft.Decode(bytes);
+                Assert.Equal(edns, response.IsEDnsEnabled);
+                if (edns)
+                    Assert.Equal(DnsResponseBuilder.AdvertisedUdpPayloadSize, response.EDnsOptions!.UdpPayloadSize);
+            }
+        }
     }
 
     [Fact]
