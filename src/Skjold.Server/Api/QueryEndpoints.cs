@@ -9,7 +9,8 @@ public static class QueryEndpoints
 {
     public static void MapQueryEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/check", (string domain, FilterEngine engine, ConfigStore config, QueryLogStore store, TimeProvider time) =>
+        app.MapGet("/api/check", (string domain, FilterEngine engine, ConfigStore config, QueryLogStore store, TimeProvider time,
+            IDnsSettingsProvider dns) =>
         {
             var normalized = DomainValidator.Normalize(domain);
             if (normalized is null)
@@ -20,6 +21,12 @@ public static class QueryEndpoints
             var matches = snapshot.EvaluateAll(normalized)
                 .Select(m => new CheckMatch(m.Action, m.Source, m.SourceId, store.SourceName(m.Source, m.SourceId)))
                 .ToList();
+            // Firefox's and iCloud Private Relay's checks come before lists and rules (and work while blocking is paused).
+            if (SpecialNames.Match(normalized, dns.Current) is { } special)
+            {
+                matches.Insert(0, new CheckMatch(FilterAction.Blocked, FilterSource.BuiltIn, special, store.SourceName(FilterSource.BuiltIn, special)));
+                decision = new FilterDecision(FilterAction.Blocked, FilterSource.BuiltIn, special);
+            }
             return Results.Ok(new CheckResponse(normalized, decision.Action, config.Settings.IsBlockingActive(time.GetUtcNow()), matches));
         }).Produces<CheckResponse>().ProducesValidationProblem().WithTags("Tools").WithSummary("Would this domain be blocked, and by which lists and rules?");
 

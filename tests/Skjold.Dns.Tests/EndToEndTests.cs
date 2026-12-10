@@ -336,6 +336,30 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.Equal(0, _fakeUpstream.Count("nas.home.example"));
     }
 
+    [Theory]
+    [InlineData("use-application-dns.net", SpecialNames.FirefoxDoh)]
+    [InlineData("mask.icloud.com", SpecialNames.PrivateRelay)]
+    [InlineData("mask-h2.icloud.com", SpecialNames.PrivateRelay)]
+    public async Task Firefox_and_private_relay_checks_are_told_the_name_does_not_exist(string name, long check)
+    {
+        // Also while blocking is paused, or a pause would send those devices elsewhere until their next check.
+        _settings.Current = _settings.Current with { BlockingEnabled = false };
+        var response = await QueryUdp(name);
+        Assert.Equal(ReturnCode.NxDomain, response.ReturnCode);
+        var entry = _log.Single();
+        Assert.Equal((QueryStatus.Blocked, FilterSource.BuiltIn, check), (entry.Status, entry.BlockSource, entry.BlockSourceId));
+        Assert.Equal(0, _fakeUpstream.Count(name));
+    }
+
+    [Fact]
+    public async Task The_firefox_and_private_relay_checks_can_be_let_through()
+    {
+        _settings.Current = _settings.Current with { StopFirefoxDoh = false, StopPrivateRelay = false };
+        Assert.Single((await QueryUdp("use-application-dns.net")).AnswerRecords);
+        Assert.Single((await QueryUdp("mask.icloud.com", expectedLogEntries: 2)).AnswerRecords);
+        Assert.All(_log.All, e => Assert.Equal(QueryStatus.Forwarded, e.Status));
+    }
+
     [Fact]
     public async Task Identical_questions_at_the_same_time_ask_the_upstream_once()
     {

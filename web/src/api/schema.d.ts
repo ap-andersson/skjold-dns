@@ -2346,7 +2346,7 @@ export interface components {
         /** @enum {unknown} */
         FilterAction: "None" | "Allowed" | "Blocked";
         /** @enum {unknown} */
-        FilterSource: "None" | "List" | "Rule" | "LocalRecord";
+        FilterSource: "None" | "List" | "Rule" | "LocalRecord" | "BuiltIn";
         FilterStatus: {
             /** Format: int32 */
             blockedDomains: number;
@@ -2745,6 +2745,8 @@ export interface components {
             cacheMaxTtl: number;
             cachePrefetch: boolean;
             keepPrivateQuestionsLocal: boolean;
+            stopFirefoxDoh: boolean;
+            stopPrivateRelay: boolean;
             /** Format: int32 */
             rateLimitPerSecond: number;
             queryLogPrivacy: components["schemas"]["QueryLogPrivacy"];

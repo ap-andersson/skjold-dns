@@ -32,6 +32,10 @@ public sealed record SyncedSettings
     public bool CachePrefetch { get; init; } = true;
     /// <summary>Reverse lookups of private addresses and names without a dot go only to upstreams on your own network.</summary>
     public bool KeepPrivateQuestionsLocal { get; init; } = true;
+    /// <summary>Answer Firefox's check so it uses this DNS instead of its own DNS over HTTPS.</summary>
+    public bool StopFirefoxDoh { get; init; } = true;
+    /// <summary>Answer iCloud Private Relay's check so Apple devices use this DNS instead of the relay.</summary>
+    public bool StopPrivateRelay { get; init; } = true;
     /// <summary>Most queries per second from one client; the rest are refused (0 = no limit).</summary>
     public int RateLimitPerSecond { get; init; } = DnsSettings.DefaultRateLimitPerSecond;
     /// <summary>What the query log records about each question.</summary>

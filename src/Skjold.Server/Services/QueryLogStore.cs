@@ -226,6 +226,8 @@ public sealed class QueryLogStore(Database database, ConfigStore config)
         _ when id == 0 && QueryLogWriter.NamesDomain(source) => null,
         FilterSource.List => config.Adlists.FirstOrDefault(a => a.Id == id) is { } a ? a.Name ?? a.Url : $"list #{id} (removed)",
         FilterSource.Rule => config.Rules.FirstOrDefault(r => r.Id == id) is { } r ? r.Value : $"rule #{id} (removed)",
+        FilterSource.BuiltIn => id == SpecialNames.FirefoxDoh ? "Firefox's DNS-over-HTTPS check"
+            : id == SpecialNames.PrivateRelay ? "iCloud Private Relay's check" : null,
         FilterSource.LocalRecord => config.LocalRecords.FirstOrDefault(r => r.Id == id) is { } l ? $"local record {l.Name}" : $"local record #{id} (removed)",
         _ => null,
     };

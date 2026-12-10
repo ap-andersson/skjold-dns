@@ -273,6 +273,8 @@ function BlockingTab({ settings }: { settings: Settings }) {
     blockingMode: settings.blockingMode ?? "NullAddress",
     blockedTtl: settings.blockedTtl ?? 2,
     cnameInspection: settings.cnameInspection ?? true,
+    stopFirefoxDoh: settings.stopFirefoxDoh ?? true,
+    stopPrivateRelay: settings.stopPrivateRelay ?? true,
     adlistUpdateIntervalHours: settings.adlistUpdateIntervalHours ?? 24,
   });
   return (
@@ -306,6 +308,20 @@ function BlockingTab({ settings }: { settings: Settings }) {
           checked={form.cnameInspection}
           onChange={(v) => set("cnameInspection", v)}
           hint="Also stop a domain when its answer points (by CNAME) to a stopped domain. Catches trackers hidden behind a site's own subdomain."
+        />
+        <SwitchField
+          id="firefox"
+          label="Keep Firefox on this DNS"
+          checked={form.stopFirefoxDoh}
+          onChange={(v) => set("stopFirefoxDoh", v)}
+          hint="Firefox may send its lookups over its own encrypted DNS (DNS over HTTPS), past SkjoldDNS and its blocking. It asks use-application-dns.net first; answering “doesn't exist” tells it not to. Someone who turns that on in Firefox's settings still gets it."
+        />
+        <SwitchField
+          id="relay"
+          label="Keep Apple devices off iCloud Private Relay"
+          checked={form.stopPrivateRelay}
+          onChange={(v) => set("stopPrivateRelay", v)}
+          hint="iCloud Private Relay sends Safari's traffic and the device's DNS lookups past SkjoldDNS. Answering “doesn't exist” for mask.icloud.com turns it off on this network; the device tells its user so. Turn this off if you'd rather keep Private Relay."
         />
         <Field id="interval" label="Download lists again every (hours)">
           <Input

@@ -225,6 +225,7 @@ const SOURCE_LABEL: Record<Schemas["FilterSource"], string> = {
   List: "List",
   Rule: "Your rule",
   LocalRecord: "Local DNS",
+  BuiltIn: "Built in",
 };
 
 function CheckDomain() {

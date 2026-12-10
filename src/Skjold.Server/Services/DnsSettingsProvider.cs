@@ -42,6 +42,8 @@ public sealed class DnsSettingsProvider : IDnsSettingsProvider
         CachePrefetch = settings.CachePrefetch,
         RateLimitPerSecond = Math.Max(0, settings.RateLimitPerSecond),
         KeepPrivateQuestionsLocal = settings.KeepPrivateQuestionsLocal,
+        StopFirefoxDoh = settings.StopFirefoxDoh,
+        StopPrivateRelay = settings.StopPrivateRelay,
         MaxConcurrentQueries = DnsSettings.MaxConcurrentQueriesChoices.Contains(local.MaxConcurrentQueries)
             ? local.MaxConcurrentQueries
             : DnsSettings.DefaultMaxConcurrentQueries,

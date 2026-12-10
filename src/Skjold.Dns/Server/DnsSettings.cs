@@ -59,6 +59,12 @@ public sealed record DnsSettings
     /// </summary>
     public bool KeepPrivateQuestionsLocal { get; init; } = true;
 
+    /// <summary>Answer Firefox's DNS-over-HTTPS check so it keeps using this DNS (<see cref="SpecialNames"/>).</summary>
+    public bool StopFirefoxDoh { get; init; } = true;
+
+    /// <summary>Answer iCloud Private Relay's check so Apple devices keep using this DNS (<see cref="SpecialNames"/>).</summary>
+    public bool StopPrivateRelay { get; init; } = true;
+
     /// <summary>TTL on answers for local records.</summary>
     public uint LocalRecordTtl { get; init; } = 60;
 

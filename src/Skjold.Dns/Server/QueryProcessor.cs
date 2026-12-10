@@ -113,6 +113,16 @@ public sealed class QueryProcessor : IDnsRequestHandler
             return answer;
         }
 
+        // Firefox's and iCloud Private Relay's checks: "doesn't exist" keeps those devices on this DNS. Also while
+        // blocking is paused, or a pause would switch them away until their next check.
+        if (question.Class == DnsClass.IN && SpecialNames.Match(question.Name, settings) is { } special)
+        {
+            var answer = DnsResponseBuilder.NxDomain(request.Span, query, settings.BlockedTtl);
+            Log(now, context, question.Name, question.Type, QueryStatus.Blocked, DnsRCode.NXDomain,
+                new FilterDecision(FilterAction.Blocked, FilterSource.BuiltIn, special), null, null, started);
+            return answer;
+        }
+
         var blocking = settings.IsBlockingActive(now);
         var decision = blocking ? _filter.Evaluate(question.Name) : FilterDecision.NoMatch;
 

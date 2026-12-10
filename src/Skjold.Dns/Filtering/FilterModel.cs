@@ -36,6 +36,8 @@ public enum FilterSource
     Rule = 2,
     /// <summary>A local DNS record (only in the query log). The id is the record id.</summary>
     LocalRecord = 3,
+    /// <summary>One of the checks in <see cref="Server.SpecialNames"/>. The id says which.</summary>
+    BuiltIn = 4,
 }
 
 public readonly record struct FilterDecision(FilterAction Action, FilterSource Source, long SourceId)
