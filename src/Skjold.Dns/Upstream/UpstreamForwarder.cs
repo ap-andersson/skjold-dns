@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
@@ -22,11 +23,14 @@ public interface IUpstreamForwarder
 }
 
 /// <summary>
-/// Forwards queries to upstream servers in order (failover). Every attempt uses a fresh socket
+/// Forwards queries to upstream servers, in the order <see cref="UpstreamHealth"/> picks (fastest most often,
+/// skipping ones that stopped answering), moving on to the next when one fails. Every attempt uses a fresh socket
 /// (random source port) and a random message ID, and the answer must echo our question.
 /// </summary>
-public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null) : IUpstreamForwarder
+public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null, UpstreamHealth? health = null) : IUpstreamForwarder
 {
+    private readonly UpstreamHealth _health = health ?? new UpstreamHealth();
+
     /// <summary>
     /// The most room kept for one UDP answer. Answers are as large as the client allows (its EDNS size: usually
     /// 1232, sometimes 4096, 512 without EDNS), and the query goes upstream unchanged, so the upstream keeps to it.
@@ -39,15 +43,21 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null)
         ReadOnlyMemory<byte> query, DnsQuery parsed, IReadOnlyList<UpstreamServer> servers,
         bool clientUsesTcp, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        foreach (var server in servers)
+        foreach (var server in _health.Order(servers))
         {
+            var started = Stopwatch.GetTimestamp();
             try
             {
                 var (response, tooLarge) = await QueryUdpAsync(query, parsed, server, timeout, cancellationToken);
+                if (response is not null || tooLarge)
+                    _health.Answered(server, Stopwatch.GetElapsedTime(started));
                 if (tooLarge || (response is not null && clientUsesTcp && DnsHeader.Read(response).IsTruncated))
                     response = await QueryTcpAsync(query, parsed, server, timeout, cancellationToken);
                 if (response is null)
+                {
+                    _health.Failed(server, $"no answer within {timeout.TotalMilliseconds:0} ms");
                     continue;
+                }
 
                 DnsHeader.WriteId(response, parsed.Id);
                 return new UpstreamResponse(response, server);
@@ -59,6 +69,7 @@ public sealed class UpstreamForwarder(ILogger<UpstreamForwarder>? logger = null)
             catch (Exception ex) when (ex is SocketException or OperationCanceledException or IOException or DnsFormatException)
             {
                 _logger.LogDebug(ex, "Upstream {Server} failed for {Name}", server, parsed.Question.Name);
+                _health.Failed(server, ex is OperationCanceledException ? $"no answer within {timeout.TotalMilliseconds:0} ms" : ex.Message);
             }
         }
 

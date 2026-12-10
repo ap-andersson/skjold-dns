@@ -35,6 +35,7 @@ builder.Services.AddSingleton<LocalRecordEngine>();
 builder.Services.AddSingleton<LocalRecordService>();
 builder.Services.AddSingleton(sp => new DnsCache(sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<IDnsSettingsProvider, DnsSettingsProvider>();
+builder.Services.AddSingleton<UpstreamHealth>();
 builder.Services.AddSingleton<IUpstreamForwarder, UpstreamForwarder>();
 builder.Services.AddSingleton<QueryLogStore>();
 builder.Services.AddSingleton<GroupStats>();

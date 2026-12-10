@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { api, call, type Schemas } from "@/api/client";
-import { useAction, useInstance, useSettings, useStatus } from "@/api/hooks";
+import { useAction, useInstance, useSettings, useStatus, useUpstreamHealth } from "@/api/hooks";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Field } from "@/components/Field";
 import { PageHeader } from "@/components/Layout";
@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { formatNumber, formatPercent } from "@/lib/format";
+import { formatNumber, formatPercent, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AccessSettings } from "@/pages/AccessSettings";
 
@@ -116,7 +116,7 @@ function UpstreamTab({ settings }: { settings: Settings }) {
         <Field
           id="upstreams"
           label="Upstream DNS servers"
-          hint="One per line, tried in order. Use IP or IP:port, for example your router (192.168.1.1) or 1.1.1.1."
+          hint="One per line. Use IP or IP:port, for example your router (192.168.1.1) or 1.1.1.1. With several, Skjold sends most questions to the fastest, keeps checking the others, and skips one that stops answering until it answers again."
         >
           <Textarea
             id="upstreams"
@@ -126,7 +126,7 @@ function UpstreamTab({ settings }: { settings: Settings }) {
             onChange={(e) => set("upstreams", e.target.value)}
           />
         </Field>
-        <Field id="timeout" label="Wait for each upstream (milliseconds)" hint="After this, Skjold tries the next one.">
+        <Field id="timeout" label="Wait for each upstream (milliseconds)" hint="After this, Skjold asks the next one, and skips the silent one for a while (30 seconds at first, up to 5 minutes).">
           <Input
             id="timeout"
             type="number"
@@ -146,7 +146,51 @@ function UpstreamTab({ settings }: { settings: Settings }) {
         />
         <SaveButton saving={saving} />
       </form>
+      <UpstreamHealthList />
     </Panel>
+  );
+}
+
+const UPSTREAM_STATE = {
+  up: { label: "Answering", dot: "bg-allowed" },
+  down: { label: "Not answering", dot: "bg-blocked" },
+  unknown: { label: "Not asked yet", dot: "bg-muted-foreground" },
+} as const;
+
+/** Live: how each saved upstream answers the instance serving this page. */
+function UpstreamHealthList() {
+  const { data: status } = useStatus();
+  const { data: upstreams } = useUpstreamHealth();
+  if (!upstreams || upstreams.length === 0) return null;
+  return (
+    <div className="mt-8 max-w-3xl space-y-2 text-sm">
+      <h3 className="font-medium">How they answer {status ? status.instance.name : "this instance"}</h3>
+      <ul className="divide-y rounded-md border">
+        {upstreams.map((u) => {
+          const state = UPSTREAM_STATE[u.state.toLowerCase() as keyof typeof UPSTREAM_STATE] ?? UPSTREAM_STATE.unknown;
+          return (
+            <li key={u.server} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-3 py-2">
+              <span className="flex items-center gap-2 font-mono">
+                <span className={cn("size-2 rounded-full", state.dot)} aria-hidden />
+                {u.server}
+              </span>
+              <span className="text-muted-foreground">
+                {state.label}
+                {u.averageMs != null && ` · ${u.averageMs < 10 ? u.averageMs.toFixed(1) : Math.round(u.averageMs)} ms`}
+                {` · ${formatNumber(u.answered)} answered`}
+                {u.failed > 0 && `, ${formatNumber(u.failed)} failed`}
+                {u.state.toLowerCase() === "down" && u.downUntil && `, tried again ${formatRelative(u.downUntil)}`}
+                {u.state.toLowerCase() !== "down" && u.lastFailure && `, last failed ${formatRelative(u.lastFailure)}`}
+              </span>
+              {u.state.toLowerCase() === "down" && u.lastError && (
+                <span className="w-full text-xs text-muted-foreground">{u.lastError}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-xs text-muted-foreground">Since this instance started. Each instance measures for itself.</p>
+    </div>
   );
 }
 

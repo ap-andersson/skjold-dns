@@ -55,6 +55,15 @@ export function useOverview(hours: number, instance: string) {
   });
 }
 
+/** How each upstream answers the instance serving the page. */
+export function useUpstreamHealth() {
+  return useQuery({
+    queryKey: ["upstreams"] as const,
+    queryFn: () => call(api.GET("/api/upstreams")),
+    refetchInterval: REFRESH_MS,
+  });
+}
+
 export function useSettings() {
   return useQuery({ queryKey: keys.settings, queryFn: () => call(api.GET("/api/settings")) });
 }

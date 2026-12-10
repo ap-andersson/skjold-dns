@@ -623,6 +623,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/upstreams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How each upstream answers this instance: up, down (skipped for now) or not asked yet, with its average response time */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UpstreamStatus"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/blocking": {
         parameters: {
             query?: never;
@@ -2591,6 +2627,23 @@ export interface components {
             /** Format: int64 */
             count: number;
             names: null | string[];
+        };
+        /** @enum {unknown} */
+        UpstreamState: "Unknown" | "Up" | "Down";
+        UpstreamStatus: {
+            server: string;
+            state: components["schemas"]["UpstreamState"];
+            /** Format: double */
+            averageMs: null | number;
+            /** Format: int64 */
+            answered: number;
+            /** Format: int64 */
+            failed: number;
+            /** Format: date-time */
+            downUntil: null | string;
+            /** Format: date-time */
+            lastFailure: null | string;
+            lastError: null | string;
         };
     };
     responses: never;

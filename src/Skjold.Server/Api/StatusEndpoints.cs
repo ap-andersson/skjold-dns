@@ -2,6 +2,8 @@ using System.Reflection;
 using Skjold.Dns.Caching;
 using Skjold.Dns.Filtering;
 using Skjold.Dns.Local;
+using Skjold.Dns.Server;
+using Skjold.Dns.Upstream;
 using Skjold.Server.Data;
 using Skjold.Server.Services;
 
@@ -49,6 +51,9 @@ public static class StatusEndpoints
             cache.Clear();
             return CacheStatusOf(cache, config.Settings);
         }).WithTags("Cache").WithSummary("Empty this instance's response cache (also allowed on replicas)");
+
+        group.MapGet("/upstreams", (UpstreamHealth health, IDnsSettingsProvider settings) => health.Status(settings.Current.Upstreams))
+            .WithSummary("How each upstream answers this instance: up, down (skipped for now) or not asked yet, with its average response time");
 
         group.MapPost("/blocking", async (BlockingRequest request, ConfigStore config, TimeProvider time) =>
         {
