@@ -53,6 +53,12 @@ public sealed record DnsSettings
     /// <summary>A quarter of <see cref="MaxConcurrentQueries"/>, so a single client can never take them all.</summary>
     public int MaxWaitingPerClient => Math.Max(1, MaxConcurrentQueries / 4);
 
+    /// <summary>
+    /// Send reverse lookups of private addresses and names without a dot only to upstreams on your own network;
+    /// with none, answer "doesn't exist". See <see cref="PrivateNames"/>.
+    /// </summary>
+    public bool KeepPrivateQuestionsLocal { get; init; } = true;
+
     /// <summary>TTL on answers for local records.</summary>
     public uint LocalRecordTtl { get; init; } = 60;
 

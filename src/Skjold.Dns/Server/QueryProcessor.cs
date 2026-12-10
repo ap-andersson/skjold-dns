@@ -111,6 +111,18 @@ public sealed class QueryProcessor : IDnsRequestHandler
             return blocked;
         }
 
+        // Questions about your own network go only to upstreams on it (a router), never to public resolvers.
+        var upstreams = settings.Upstreams;
+        if (settings.KeepPrivateQuestionsLocal && PrivateNames.IsPrivateQuestion(question.Name))
+        {
+            upstreams = upstreams.Where(u => PrivateNames.IsPrivateAddress(u.EndPoint.Address)).ToArray();
+            if (upstreams.Count == 0)
+            {
+                Log(now, context, question.Name, question.Type, QueryStatus.KeptPrivate, DnsRCode.NXDomain, decision, null, LocalUpstreamName, started);
+                return DnsResponseBuilder.NxDomain(request.Span, query);
+            }
+        }
+
         var inspectCnames = blocking && settings.CnameInspection && decision.Action != FilterAction.Allowed;
         var status = decision.Action == FilterAction.Allowed ? QueryStatus.Allowed : QueryStatus.Forwarded;
         var cacheKey = CacheKey.For(query);
@@ -123,7 +135,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
                 return BlockedByCname(request.Span, query, settings, context, now, cname, cnameDecision, CacheUpstreamName, started);
 
             if (cached!.ShouldPrefetch && settings.CachePrefetch)
-                StartPrefetch(request, query, cacheKey, settings);
+                StartPrefetch(request, query, cacheKey, settings, upstreams);
 
             var message = cached.Message;
             var rcode = DnsFlags.RCode(DnsHeader.Read(message).Flags);
@@ -142,7 +154,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
         try
         {
             upstream = await _forwarder.ForwardAsync(
-                request, query, settings.Upstreams, context.Protocol == DnsProtocol.Tcp, settings.UpstreamTimeout, cancellationToken);
+                request, query, upstreams, context.Protocol == DnsProtocol.Tcp, settings.UpstreamTimeout, cancellationToken);
         }
         finally
         {
@@ -184,7 +196,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
     /// is short-lived too; the next use near its expiry refreshes it again (by then the upstream has usually
     /// refreshed itself, e.g. Unbound's prefetch, which our early question triggers).
     /// </summary>
-    private void StartPrefetch(ReadOnlyMemory<byte> request, DnsQuery query, CacheKey key, DnsSettings settings)
+    private void StartPrefetch(ReadOnlyMemory<byte> request, DnsQuery query, CacheKey key, DnsSettings settings, IReadOnlyList<UpstreamServer> upstreams)
     {
         var copy = request.ToArray(); // the listener reuses its buffer once we return
         _ = Task.Run(async () =>
@@ -192,7 +204,7 @@ public sealed class QueryProcessor : IDnsRequestHandler
             try
             {
                 // clientUsesTcp: true lets the forwarder retry a truncated UDP answer over TCP, so the full answer is cached.
-                var upstream = await _forwarder.ForwardAsync(copy, query, settings.Upstreams, true, settings.UpstreamTimeout, CancellationToken.None);
+                var upstream = await _forwarder.ForwardAsync(copy, query, upstreams, true, settings.UpstreamTimeout, CancellationToken.None);
                 if (upstream is null)
                     return;
                 var info = DnsResponseInfo.Parse(upstream.Message);

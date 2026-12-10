@@ -20,6 +20,11 @@ public enum QueryStatus
     Local = 6,
     /// <summary>Refused because the client sent more queries per second than allowed. Logged at most once a minute per client.</summary>
     RateLimited = 7,
+    /// <summary>
+    /// A reverse lookup of a private address or a name without a dot, answered "doesn't exist" by Skjold because no
+    /// upstream is on your own network (public resolvers can't know the answer and shouldn't learn the question).
+    /// </summary>
+    KeptPrivate = 8,
 }
 
 public enum DnsProtocol

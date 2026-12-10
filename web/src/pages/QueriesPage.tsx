@@ -15,7 +15,7 @@ import { formatTime } from "@/lib/format";
 const RESULT_FILTERS: { value: string; label: string; status?: string }[] = [
   { value: "all", label: "All results" },
   { value: "stopped", label: "Stopped", status: "Blocked,BlockedCname" },
-  { value: "through", label: "Let through", status: "Forwarded,Allowed,Local" },
+  { value: "through", label: "Let through", status: "Forwarded,Allowed,Local,KeptPrivate" },
   { value: "failed", label: "No answer, invalid or rate limited", status: "Failed,Invalid,RateLimited" },
 ];
 
@@ -146,6 +146,7 @@ function QueryRow({ item }: { item: Schemas["QueryLogItem"] }) {
           : "One of your rules"
         : (item.blockSourceName ?? null);
   else if (item.status === "Local") reason = "Your local DNS";
+  else if (item.status === "KeptPrivate") reason = "Not sent to public upstreams";
   else if (item.upstream === "cache") reason = "Skjold's cache";
   else if (item.upstream) reason = item.upstream;
 

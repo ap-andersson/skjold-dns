@@ -138,6 +138,8 @@ Counts, charts and percentages keep working at every level; the overview leaves 
 
 Cleanups run on every instance. An instance that's offline runs them when it's back. Removed data is overwritten in the database file, not just unlinked. Each instance also deletes entries older than its history setting.
 
+Questions about your own network (which device has a private address, or bare names like `nas`) are never sent to public upstreams; see [Answering a question](#answering-a-question).
+
 ## Two or more instances
 
 Run SkjoldDNS on two machines, and your network keeps its DNS (and its blocking) when one of them reboots or breaks. Every machine uses the same `compose.yaml`.
@@ -220,7 +222,8 @@ With Docker's bridge network, IPv4 clients normally show their real addresses, b
 
 1. **Local DNS records** answer first. A name with local records is answered for every type (no data for types it doesn't have), so it never leaks upstream. Each A/AAAA record also answers the reverse (PTR) lookup for its address.
 2. **Blocking:** your own rules and the lists. An allow match always beats a block match. Blocked questions get `0.0.0.0` / `::` (other types get no data), or NXDOMAIN if you prefer.
-3. **The cache**, then the **upstreams** in order, with a timeout each. Each upstream query uses a fresh UDP socket and a random ID; a truncated answer is retried over TCP. If the answer contains a CNAME to a blocked domain, it's blocked.
+3. **Questions about your own network stay on it:** reverse lookups of private addresses (192.168.x.x, 10.x.x.x, 172.16–31.x.x, 100.64–127.x.x, link-local, fd00::/8 and so on) and names without a dot, such as `nas`, go only to upstreams that are on your network, like your router (which knows its DHCP names). With no such upstream, SkjoldDNS answers "doesn't exist" itself, and the query log shows *Kept private*. Public resolvers can't answer these anyway and would only learn your addresses. You can turn this off under Settings → Upstream DNS.
+4. **The cache**, then the **upstreams** in order, with a timeout each. Each upstream query uses a fresh UDP socket and a random ID; a truncated answer is retried over TCP. If the answer contains a CNAME to a blocked domain, it's blocked.
 
 Matching follows Pi-hole: plain and hosts-file list entries match exactly, Adblock-style `||domain^` entries match the domain and its subdomains. Your own rules are exact, wildcard (domain and subdomains) or regular expressions (.NET's non-backtracking engine, so a bad pattern can't hang it). Each list is its own frozen set, so the query log can say which list blocked a question and turning a list off needs no rebuild.
 

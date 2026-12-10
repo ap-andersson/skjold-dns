@@ -105,6 +105,7 @@ function UpstreamTab({ settings }: { settings: Settings }) {
   const { form, set, submit, saving } = useSettingsForm(settings, {
     upstreams: (settings.upstreams ?? []).join("\n"),
     upstreamTimeoutMs: settings.upstreamTimeoutMs ?? 2000,
+    keepPrivateQuestionsLocal: settings.keepPrivateQuestionsLocal ?? true,
   });
   return (
     <Panel bare description="Where Skjold asks about domains it doesn't stop or know itself.">
@@ -136,6 +137,13 @@ function UpstreamTab({ settings }: { settings: Settings }) {
             onChange={(e) => set("upstreamTimeoutMs", Number(e.target.value))}
           />
         </Field>
+        <SwitchField
+          id="private"
+          label="Keep questions about your own network private"
+          checked={form.keepPrivateQuestionsLocal}
+          onChange={(v) => set("keepPrivateQuestionsLocal", v)}
+          hint={'Questions like "which device is 192.168.1.50?" and names without a dot, such as "nas", only make sense inside your network. Skjold sends them only to upstreams on your network, such as your router, which knows the names of your devices. If none of your upstreams is on your network, Skjold answers "doesn\'t exist" itself, instead of telling a public server like 1.1.1.1 about your addresses. Your local DNS records always answer first.'}
+        />
         <SaveButton saving={saving} />
       </form>
     </Panel>

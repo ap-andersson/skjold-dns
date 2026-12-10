@@ -2422,7 +2422,7 @@ export interface components {
         /** @enum {unknown} */
         QueryLogPrivacy: "Everything" | "HideDomains" | "HideDomainsAndClients";
         /** @enum {unknown} */
-        QueryStatus: "Forwarded" | "Allowed" | "Blocked" | "BlockedCname" | "Failed" | "Invalid" | "Local" | "RateLimited";
+        QueryStatus: "Forwarded" | "Allowed" | "Blocked" | "BlockedCname" | "Failed" | "Invalid" | "Local" | "RateLimited" | "KeptPrivate";
         Rule: {
             /** Format: int64 */
             id: number;
@@ -2570,6 +2570,7 @@ export interface components {
             /** Format: int32 */
             cacheMaxTtl: number;
             cachePrefetch: boolean;
+            keepPrivateQuestionsLocal: boolean;
             /** Format: int32 */
             rateLimitPerSecond: number;
             queryLogPrivacy: components["schemas"]["QueryLogPrivacy"];

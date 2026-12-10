@@ -10,6 +10,7 @@ const LABELS: Record<Schemas["QueryStatus"], string> = {
   Invalid: "Invalid",
   Local: "Local name",
   RateLimited: "Rate limited",
+  KeptPrivate: "Kept private",
 };
 
 export function StatusBadge({ status }: { status: Schemas["QueryStatus"] }) {
