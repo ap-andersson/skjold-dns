@@ -3,18 +3,20 @@ using System.Security.Cryptography;
 using Skjold.Server.Auth;
 using Dapper;
 using Skjold.Server.Data;
+using Skjold.Server.Services;
 
 namespace Skjold.Server.Sync;
 
 /// <summary>An instance that joined this primary.</summary>
-public sealed record Member(Guid InstanceId, string Name, string? Url, DateTimeOffset JoinedAt);
+/// <param name="Fingerprint">Its HTTPS certificate's SHA-256, pinned when talking to it. Null for instances from before HTTPS.</param>
+public sealed record Member(Guid InstanceId, string Name, string? Url, DateTimeOffset JoinedAt, string? Fingerprint = null);
 
 /// <summary>
 /// Every instance of the group, each with its own credential (only a SHA-256 of the secret is kept). Kept by the
 /// primary and copied to every member, so after a promotion any instance can check the others. The primary has
 /// an entry too. Changes on the primary bump the config version, so members get the new list.
 /// </summary>
-public sealed class MemberStore(Database database, TimeProvider time, ConfigStore config)
+public sealed class MemberStore(Database database, TimeProvider time, ConfigStore config, ServerCertificate certificate)
 {
     public const string CredentialPrefix = "skm_";
 
@@ -30,8 +32,9 @@ public sealed class MemberStore(Database database, TimeProvider time, ConfigStor
     /// <summary>For the snapshot. This instance's own entry carries its current name and address.</summary>
     public IReadOnlyList<SyncedMember> Export() =>
         _members.Select(m => m.Member.InstanceId == config.InstanceId
-                ? new SyncedMember(m.Member.InstanceId, config.Local.Name, config.Local.PublicUrl, m.SecretHash, m.Member.JoinedAt)
-                : new SyncedMember(m.Member.InstanceId, m.Member.Name, m.Member.Url, m.SecretHash, m.Member.JoinedAt))
+                ? new SyncedMember(m.Member.InstanceId, config.Local.Name, config.Local.PublicUrl, m.SecretHash, m.Member.JoinedAt,
+                    certificate.Fingerprint)
+                : new SyncedMember(m.Member.InstanceId, m.Member.Name, m.Member.Url, m.SecretHash, m.Member.JoinedAt, m.Member.Fingerprint))
             .ToList();
 
     /// <summary>On a primary: makes sure it has a member entry and credential of its own (to become a replica later).</summary>
@@ -39,7 +42,7 @@ public sealed class MemberStore(Database database, TimeProvider time, ConfigStor
     {
         if (config.MemberCredential is not null && _members.Any(m => m.Member.InstanceId == config.InstanceId))
             return;
-        var credential = await AddAsync(config.InstanceId, config.Local.Name, config.Local.PublicUrl);
+        var credential = await AddAsync(config.InstanceId, config.Local.Name, config.Local.PublicUrl, certificate.Fingerprint);
         await config.SetMemberCredentialAsync(credential);
     }
 
@@ -51,8 +54,9 @@ public sealed class MemberStore(Database database, TimeProvider time, ConfigStor
         foreach (var m in members)
         {
             await connection.ExecuteAsync(
-                "INSERT INTO members (id, name, url, secret_hash, joined_at) VALUES (@id, @Name, @Url, @SecretHash, @joined)",
-                new { id = m.InstanceId.ToString(), m.Name, m.Url, m.SecretHash, joined = m.JoinedAt.ToUnixTimeMilliseconds() }, transaction);
+                "INSERT INTO members (id, name, url, secret_hash, joined_at, fingerprint) VALUES (@id, @Name, @Url, @SecretHash, @joined, @Fingerprint)",
+                new { id = m.InstanceId.ToString(), m.Name, m.Url, m.SecretHash, joined = m.JoinedAt.ToUnixTimeMilliseconds(), m.Fingerprint },
+                transaction);
         }
 
         await transaction.CommitAsync();
@@ -68,15 +72,20 @@ public sealed class MemberStore(Database database, TimeProvider time, ConfigStor
     }
 
     /// <summary>Adds the instance (or gives it a new credential when it joins again) and returns the credential.</summary>
-    public async Task<string> AddAsync(Guid instanceId, string name, string? url)
+    public async Task<string> AddAsync(Guid instanceId, string name, string? url, string? fingerprint = null)
     {
         var secret = BearerSecret.New();
         await WriteAsync(connection => connection.ExecuteAsync(
             """
-            INSERT INTO members (id, name, url, secret_hash, joined_at) VALUES (@id, @name, @url, @hash, @now)
-            ON CONFLICT (id) DO UPDATE SET name = excluded.name, url = excluded.url, secret_hash = excluded.secret_hash, joined_at = excluded.joined_at
+            INSERT INTO members (id, name, url, secret_hash, joined_at, fingerprint) VALUES (@id, @name, @url, @hash, @now, @fingerprint)
+            ON CONFLICT (id) DO UPDATE SET name = excluded.name, url = excluded.url, secret_hash = excluded.secret_hash,
+                joined_at = excluded.joined_at, fingerprint = excluded.fingerprint
             """,
-            new { id = instanceId.ToString(), name, url, hash = BearerSecret.Hash(secret), now = time.GetUtcNow().ToUnixTimeMilliseconds() }));
+            new
+            {
+                id = instanceId.ToString(), name, url, hash = BearerSecret.Hash(secret), now = time.GetUtcNow().ToUnixTimeMilliseconds(),
+                fingerprint = ServerCertificate.Normalize(fingerprint),
+            }));
         return $"{CredentialPrefix}{instanceId:N}.{secret}";
     }
 
@@ -128,9 +137,10 @@ public sealed class MemberStore(Database database, TimeProvider time, ConfigStor
     }
 
     private static async Task<IReadOnlyList<StoredMember>> LoadAsync(Microsoft.Data.Sqlite.SqliteConnection connection) =>
-        (await connection.QueryAsync<MemberRow>("SELECT id, name, url, secret_hash AS SecretHash, joined_at AS JoinedAt FROM members ORDER BY name"))
+        (await connection.QueryAsync<MemberRow>(
+            "SELECT id, name, url, secret_hash AS SecretHash, joined_at AS JoinedAt, fingerprint FROM members ORDER BY name"))
         .Select(r => new StoredMember(
-            new Member(Guid.Parse(r.Id), r.Name, r.Url, DateTimeOffset.FromUnixTimeMilliseconds(r.JoinedAt)), r.SecretHash))
+            new Member(Guid.Parse(r.Id), r.Name, r.Url, DateTimeOffset.FromUnixTimeMilliseconds(r.JoinedAt), r.Fingerprint), r.SecretHash))
         .ToArray();
 
     private sealed record StoredMember(Member Member, byte[] SecretHash);
@@ -142,6 +152,7 @@ public sealed class MemberStore(Database database, TimeProvider time, ConfigStor
         public string? Url { get; set; }
         public byte[] SecretHash { get; set; } = [];
         public long JoinedAt { get; set; }
+        public string? Fingerprint { get; set; }
     }
 }
 

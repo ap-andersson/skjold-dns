@@ -154,7 +154,7 @@ public sealed record ConfigSnapshot(
 /// </summary>
 public sealed record GroupInfo(long Term, IReadOnlyList<SyncedMember> Members);
 
-public sealed record SyncedMember(Guid InstanceId, string Name, string? Url, byte[] SecretHash, DateTimeOffset JoinedAt);
+public sealed record SyncedMember(Guid InstanceId, string Name, string? Url, byte[] SecretHash, DateTimeOffset JoinedAt, string? Fingerprint = null);
 
 /// <summary>On a primary that was replaced while it was away: who took over.</summary>
 public sealed record SupersededInfo(Guid PrimaryId, string Name, string? Url, long Term, DateTimeOffset Since);

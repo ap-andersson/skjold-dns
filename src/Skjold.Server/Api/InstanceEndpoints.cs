@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Skjold.Dns.Server;
 using Skjold.Server.Auth;
 using Skjold.Server.Data;
+using Skjold.Server.Services;
 using Skjold.Server.Sync;
 
 namespace Skjold.Server.Api;
@@ -59,12 +60,12 @@ public static class InstanceEndpoints
         }).RequireAuthorization(AuthSetup.SessionOnlyPolicy).Produces<LeaveResponse>()
             .WithSummary("Stop copying from the primary. This instance keeps its copy of the config and becomes a standalone primary.");
 
-        group.MapPost("/instance/promote", async (HttpContext http, GroupKeeper keeper, CancellationToken cancellationToken) =>
+        group.MapPost("/instance/promote", async (HttpContext http, GroupKeeper keeper, InstanceAddress addresses, CancellationToken cancellationToken) =>
         {
             var input = await OptionalBodyAsync<PromoteInput>(http);
             try
             {
-                return Results.Ok(await keeper.PromoteAsync(NormalizeAddress(input?.OwnAddress), cancellationToken));
+                return Results.Ok(await keeper.PromoteAsync(await addresses.OwnAsync(input?.OwnAddress, http, cancellationToken), cancellationToken));
             }
             catch (PromoteException ex)
             {
@@ -87,35 +88,57 @@ public static class InstanceEndpoints
         }).RequireAuthorization(AuthSetup.SessionOnlyPolicy).Produces<InstanceResponse>()
             .WithSummary("After another instance took over while this one was away: become its replica. Its config replaces this one's.");
 
-        group.MapPost("/join", async (JoinInput input, HttpContext http, ConfigStore config, AuthStore auth, MemberStore members,
-            SyncService sync, CancellationToken cancellationToken) =>
+        group.MapPost("/join/check", async (JoinCheckInput input, HttpContext http, ConfigStore config, AuthStore auth, MemberStore members,
+            InstanceAddress addresses, CancellationToken cancellationToken) =>
         {
-            // Anonymous only on a fresh instance (like setup); afterwards it takes an admin session.
-            var user = http.User;
-            if (auth.HasPassword && user.FindFirstValue(SkjoldClaims.Method) != SkjoldClaims.Session)
-                return Results.Problem(statusCode: user.Identity?.IsAuthenticated == true ? 403 : 401, title: "Log in first",
-                    detail: "Joining replaces this instance's settings, so it needs an admin session.");
-            if (config.Local.Role == InstanceRole.Replica)
-                return ApiExtensions.Conflict("This instance already belongs to a group. Leave it first.");
-            if (members.Members.Count > 0)
-                return ApiExtensions.Conflict("Other instances have joined this one. Remove them before joining another group.");
+            if (CanJoin(http, config, auth, members) is { } refused)
+                return refused;
+            var primaryUrl = addresses.Normalize(input.PrimaryAddress);
+            if (primaryUrl is null)
+                return ApiExtensions.ValidationError("primaryAddress", AddressHint);
+            if (PlainHttpRefused(primaryUrl, addresses))
+                return ApiExtensions.ValidationError("primaryAddress", PlainHttpHint);
+            try
+            {
+                var fingerprint = await CertificatePins.FetchFingerprintAsync(new Uri(primaryUrl), TimeSpan.FromSeconds(5), cancellationToken);
+                return Results.Ok(new JoinCheckResponse(primaryUrl, fingerprint));
+            }
+            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException or OperationCanceledException
+                                           or System.Security.Authentication.AuthenticationException && !cancellationToken.IsCancellationRequested)
+            {
+                return Results.Problem(statusCode: StatusCodes.Status502BadGateway, title: "Couldn't reach the primary",
+                    detail: $"Can't reach {primaryUrl}: {(ex is OperationCanceledException ? "no answer within 5 seconds" : ex.Message)}");
+            }
+        }).AllowAnonymous().Produces<JoinCheckResponse>().ProducesValidationProblem()
+            .WithSummary("Before joining: the primary's certificate fingerprint, to compare with the one shown next to the join code");
+
+        group.MapPost("/join", async (JoinInput input, HttpContext http, ConfigStore config, AuthStore auth, MemberStore members,
+            SyncService sync, InstanceAddress addresses, CancellationToken cancellationToken) =>
+        {
+            if (CanJoin(http, config, auth, members) is { } refused)
+                return refused;
 
             var errors = new Dictionary<string, string[]>();
-            var primaryUrl = NormalizeAddress(input.PrimaryAddress);
+            var primaryUrl = addresses.Normalize(input.PrimaryAddress);
+            var fingerprint = ServerCertificate.Normalize(input.Fingerprint);
             if (primaryUrl is null)
-                errors["primaryAddress"] = ["Enter the primary's address, for example 192.168.1.2 or http://192.168.1.2:8080"];
+                errors["primaryAddress"] = [AddressHint];
+            else if (PlainHttpRefused(primaryUrl, addresses))
+                errors["primaryAddress"] = [PlainHttpHint];
+            else if (primaryUrl.StartsWith("https://", StringComparison.Ordinal) && fingerprint is null)
+                errors["fingerprint"] = ["Check the primary's certificate first, and compare it with the one shown on the primary"];
             if (JoinCodes.Normalize(input.Code).Length == 0)
                 errors["code"] = ["Enter the join code shown on the primary"];
             var name = string.IsNullOrWhiteSpace(input.Name) ? config.Local.Name : input.Name.Trim();
             if (name.Length > 64)
                 errors["name"] = ["Use at most 64 characters"];
-            var ownUrl = NormalizeAddress(input.OwnAddress);
             if (errors.Count > 0)
                 return Results.ValidationProblem(errors);
+            var ownUrl = await addresses.OwnAsync(input.OwnAddress, http, cancellationToken);
 
             try
             {
-                await sync.JoinAsync(primaryUrl!, input.Code, name, ownUrl, cancellationToken);
+                await sync.JoinAsync(primaryUrl!, input.Code, name, ownUrl, fingerprint, cancellationToken);
             }
             catch (JoinException ex)
             {
@@ -133,19 +156,21 @@ public static class InstanceEndpoints
             new InstancesResponse(ToResponse(config, sync), Members(members, hub)))
             .WithSummary("This instance and the instances that joined it");
 
-        group.MapPost("/instances/join-codes", async (HttpContext http, ConfigStore config, JoinCodes codes) =>
+        group.MapPost("/instances/join-codes", async (HttpContext http, ConfigStore config, JoinCodes codes, InstanceAddress addresses,
+            ServerCertificate certificate, CancellationToken cancellationToken) =>
         {
             var input = await OptionalBodyAsync<JoinCodeInput>(http);
             if (config.Local.Role == InstanceRole.Replica)
                 return ApiExtensions.Conflict("Join codes are made on the primary.");
             if (config.Superseded is { } superseded)
                 return ApiExtensions.Conflict($"{superseded.Name} is the primary now. Make join codes there.");
-            // Remember how people reach this instance, for showing and (later) for promotion.
-            var address = NormalizeAddress(input?.OwnAddress);
-            if (config.Local.PublicUrl is null && address is not null)
+            // Remember how the others reach this instance. One from before HTTPS (http://) is replaced once HTTPS is on.
+            var address = await addresses.OwnAsync(input?.OwnAddress, http, cancellationToken);
+            var stored = config.Local.PublicUrl;
+            if (address is not null && (stored is null || (addresses.HttpsPort is not null && stored.StartsWith("http://", StringComparison.Ordinal))))
                 await config.UpdateLocalAsync(config.Local with { PublicUrl = address });
             var (code, expiresAt) = codes.Create();
-            return Results.Ok(new JoinCodeResponse(code, expiresAt, config.Local.PublicUrl ?? address));
+            return Results.Ok(new JoinCodeResponse(code, expiresAt, config.Local.PublicUrl ?? address, certificate.Fingerprint));
         }).RequireAuthorization(AuthSetup.SessionOnlyPolicy).OptionalJsonBody<JoinCodeInput>().Produces<JoinCodeResponse>()
             // An instance that joins gets the password hash, the API keys and a member credential, so this needs a login.
             .WithSummary("Make a one-time join code (valid 10 minutes) for adding an instance. Needs a login; API keys can't.");
@@ -180,7 +205,7 @@ public static class InstanceEndpoints
             var name = string.IsNullOrWhiteSpace(request.Name) ? request.InstanceId.ToString() : request.Name.Trim()[..Math.Min(64, request.Name.Trim().Length)];
             var url = ApiExtensions.IsHttpUrl(request.Url) ? request.Url!.TrimEnd('/') : null;
             await members.EnsureSelfAsync();
-            var credential = await members.AddAsync(request.InstanceId, name, url);
+            var credential = await members.AddAsync(request.InstanceId, name, url, request.Fingerprint);
             var snapshot = hub.Snapshot();
             hub.Applied(request.InstanceId, snapshot.Version);
             return Results.Ok(new JoinResponse(credential, snapshot));
@@ -303,17 +328,25 @@ public static class InstanceEndpoints
     }
 
     /// <summary>"192.168.1.2" → "http://192.168.1.2". Returns null when it isn't a usable http(s) address.</summary>
-    public static string? NormalizeAddress(string? input)
+    private const string AddressHint = "Enter the primary's address, for example 192.168.1.2 or https://192.168.1.2:9443";
+    private const string PlainHttpHint = "Instances join each other over HTTPS only. Use the https address shown next to the join code.";
+
+    /// <summary>With HTTPS on, instances only join over HTTPS (pinned). Plain http:// is for development and tests.</summary>
+    private static bool PlainHttpRefused(string url, InstanceAddress addresses) =>
+        addresses.HttpsPort is not null && url.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Joining replaces this instance's settings: anonymous only on a fresh instance (like setup), then an admin session.</summary>
+    private static IResult? CanJoin(HttpContext http, ConfigStore config, AuthStore auth, MemberStore members)
     {
-        var value = input?.Trim().TrimEnd('/');
-        if (string.IsNullOrEmpty(value))
-            return null;
-        if (!value.Contains("://", StringComparison.Ordinal))
-            value = "http://" + value;
-        return Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.Host.Length > 0
-               && string.IsNullOrEmpty(uri.Query)
-            ? value
-            : null;
+        var user = http.User;
+        if (auth.HasPassword && user.FindFirstValue(SkjoldClaims.Method) != SkjoldClaims.Session)
+            return Results.Problem(statusCode: user.Identity?.IsAuthenticated == true ? 403 : 401, title: "Log in first",
+                detail: "Joining replaces this instance's settings, so it needs an admin session.");
+        if (config.Local.Role == InstanceRole.Replica)
+            return ApiExtensions.Conflict("This instance already belongs to a group. Leave it first.");
+        if (members.Members.Count > 0)
+            return ApiExtensions.Conflict("Other instances have joined this one. Remove them before joining another group.");
+        return null;
     }
 
     private static IReadOnlyList<MemberInfo> Members(MemberStore members, SyncHub hub) =>
@@ -354,6 +387,7 @@ public static class InstanceEndpoints
     {
         var local = config.Local;
         return new InstanceResponse(config.InstanceId, local.Name, local.Role, local.PrimaryUrl, local.PublicUrl,
-            local.QueryLogRetentionDays, config.Version, sync.Status, config.Term, config.Superseded, local.MaxConcurrentQueries);
+            local.QueryLogRetentionDays, config.Version, sync.Status, config.Term, config.Superseded, local.MaxConcurrentQueries,
+            sync.CertificateFingerprint);
     }
 }

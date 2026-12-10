@@ -43,6 +43,14 @@ builder.Services.AddSingleton<ClientNames>();
 builder.Services.AddSingleton<SyncHub>();
 builder.Services.AddSingleton<MemberStore>();
 builder.Services.AddSingleton<JoinCodes>();
+builder.Services.AddSingleton(sp => new CertificatePins(sp.GetRequiredService<MemberStore>()));
+builder.Services.AddSingleton<InstanceAddress>();
+// The instance's own HTTPS certificate, for whatever HTTPS port is configured (ASPNETCORE_HTTPS_PORTS: 9443 in the image).
+builder.Services.AddSingleton(sp => new ServerCertificate(
+    sp.GetRequiredService<IOptions<SkjoldOptions>>().Value.DataDir, sp.GetRequiredService<ILogger<ServerCertificate>>()));
+builder.Services.AddOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>()
+    .Configure<IServiceProvider>((kestrel, sp) =>
+        kestrel.ConfigureHttpsDefaults(https => https.ServerCertificate = sp.GetRequiredService<ServerCertificate>().Certificate));
 builder.Services.AddSingleton(sp => new QueryProcessor(
     sp.GetRequiredService<FilterEngine>(), sp.GetRequiredService<IDnsSettingsProvider>(), sp.GetRequiredService<IUpstreamForwarder>(),
     sp.GetRequiredService<IQueryLogSink>(), sp.GetService<System.Diagnostics.Metrics.IMeterFactory>(),
@@ -65,7 +73,9 @@ builder.Services.AddHttpClient(AdlistUpdater.HttpClientName, client =>
     client.DefaultRequestHeaders.UserAgent.ParseAdd("SkjoldDNS");
 });
 // No client timeout: the event stream stays open. Other sync requests set their own timeouts.
-builder.Services.AddHttpClient(SyncService.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan);
+// HTTPS to other instances accepts only their pinned certificates.
+builder.Services.AddHttpClient(SyncService.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(sp => sp.GetRequiredService<CertificatePins>().CreateHandler());
 
 var app = builder.Build();
 

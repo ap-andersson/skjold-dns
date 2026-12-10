@@ -39,7 +39,7 @@ public sealed record CheckResponse(string Domain, FilterAction Decision, bool Bl
 public sealed record InstanceResponse(
     Guid Id, string Name, InstanceRole Role, string? PrimaryUrl, string? PublicUrl,
     int QueryLogRetentionDays, long ConfigVersion, SyncStatus Sync, long Term, SupersededInfo? Superseded,
-    int MaxConcurrentQueries);
+    int MaxConcurrentQueries, string CertificateFingerprint);
 
 /// <summary><see cref="OwnAddress"/>: the address this instance was opened at, used if it has none yet.</summary>
 public sealed record PromoteInput(string? OwnAddress = null);
@@ -58,16 +58,22 @@ public sealed record SyncAck(long Version, long? SentAt = null);
 public sealed record InstancesResponse(InstanceResponse Self, IReadOnlyList<MemberInfo> Members);
 
 /// <summary>
-/// Join a group. <see cref="PrimaryAddress"/> may leave out http://. <see cref="OwnAddress"/> is how this instance is
-/// reached (the UI sends the address it was opened at).
+/// Join a group. <see cref="PrimaryAddress"/> may leave out https://. <see cref="OwnAddress"/> is how this instance is
+/// reached (the UI sends the address it was opened at; a name is swapped for the IP). <see cref="Fingerprint"/>: the
+/// primary's certificate as the user confirmed it (from /api/join/check); needed for an https address.
 /// </summary>
-public sealed record JoinInput(string PrimaryAddress, string Code, string? Name = null, string? OwnAddress = null);
+public sealed record JoinInput(string PrimaryAddress, string Code, string? Name = null, string? OwnAddress = null, string? Fingerprint = null);
+
+public sealed record JoinCheckInput(string PrimaryAddress);
+
+/// <summary>The address as it will be used, and the certificate found there (null: plain http, nothing to compare).</summary>
+public sealed record JoinCheckResponse(string PrimaryAddress, string? Fingerprint);
 
 /// <summary><see cref="OwnAddress"/>: the address this instance was opened at, remembered if none is set.</summary>
 public sealed record JoinCodeInput(string? OwnAddress = null);
 
-/// <summary>A new join code and the address to enter on the new instance.</summary>
-public sealed record JoinCodeResponse(string Code, DateTimeOffset ExpiresAt, string? PrimaryAddress);
+/// <summary>A new join code, the address to enter on the new instance, and the certificate fingerprint it should see.</summary>
+public sealed record JoinCodeResponse(string Code, DateTimeOffset ExpiresAt, string? PrimaryAddress, string Fingerprint);
 
 /// <summary><see cref="PrimaryNotified"/> is false when the primary couldn't be reached; remove the instance there yourself.</summary>
 public sealed record LeaveResponse(bool PrimaryNotified, InstanceResponse Instance);

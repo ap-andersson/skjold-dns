@@ -132,6 +132,8 @@ public sealed class Database
             joined_at   INTEGER NOT NULL
         );
         """,
+        // The member's HTTPS certificate fingerprint, pinned when talking to it.
+        "ALTER TABLE members ADD COLUMN fingerprint TEXT;",
     ];
 
     private static readonly string[] LogMigrations =

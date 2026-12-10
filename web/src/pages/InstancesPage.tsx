@@ -6,6 +6,7 @@ import { useAction, useInstances } from "@/api/hooks";
 import { Panel, PanelTable } from "@/components/Panel";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Field } from "@/components/Field";
+import { Fingerprint } from "@/components/Fingerprint";
 import { JoinForm } from "@/components/JoinForm";
 import { PageHeader } from "@/components/Layout";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -179,13 +180,14 @@ function JoinCodeDialog({ code, onClose }: { code: Schemas["JoinCodeResponse"] |
           <DialogTitle>Add an instance</DialogTitle>
           <DialogDescription>
             Start Skjold on the other machine with the same compose file, open its web page, choose{" "}
-            <span className="text-foreground">Join an existing setup</span>, and enter these.
+            <span className="text-foreground">Join an existing setup</span>, and enter the address and code. It then
+            shows the certificate it found: it should be this one.
           </DialogDescription>
         </DialogHeader>
         <dl className="space-y-4">
           <div>
             <dt className="text-sm text-muted-foreground">Primary's address</dt>
-            <dd className="mt-1 text-lg font-medium break-all">{address.replace(/^http:\/\//, "")}</dd>
+            <dd className="mt-1 text-lg font-medium break-all select-all">{address}</dd>
           </div>
           <div>
             <dt className="text-sm text-muted-foreground">Join code</dt>
@@ -195,6 +197,14 @@ function JoinCodeDialog({ code, onClose }: { code: Schemas["JoinCodeResponse"] |
               {code?.code}
             </dd>
           </div>
+          {code && (
+            <div>
+              <dt className="text-sm text-muted-foreground">Certificate, for comparing</dt>
+              <dd className="mt-1">
+                <Fingerprint value={code.fingerprint} />
+              </dd>
+            </div>
+          )}
         </dl>
         <p className="text-sm text-muted-foreground" aria-live="polite">
           {expired
@@ -405,7 +415,7 @@ function InstanceForm({ instance }: { instance: Schemas["InstanceResponse"] }) {
         <Field
           id="publicUrl"
           label="This instance's address"
-          hint="Lets the other instances link here. Filled in when instances join."
+          hint="How the other instances reach this one, such as https://192.168.1.2:9443. Filled in when instances join."
         >
           <Input
             id="publicUrl"
@@ -446,6 +456,14 @@ function InstanceForm({ instance }: { instance: Schemas["InstanceResponse"] }) {
           </SelectContent>
         </Select>
       </Field>
+      <div className="max-w-md space-y-1.5 text-sm">
+        <p className="font-medium">This instance's certificate</p>
+        <Fingerprint value={instance.certificateFingerprint} />
+        <p className="text-muted-foreground">
+          Made by Skjold for HTTPS (port 9443). Browsers warn about it once since no authority vouches for it; the
+          fingerprint in the browser's certificate details should match this one.
+        </p>
+      </div>
       <Button type="submit" disabled={save.isPending}>
         Save instance
       </Button>

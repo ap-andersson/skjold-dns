@@ -19,7 +19,8 @@ public sealed record SyncStatus(
     double? ClockOffsetMs = null);
 
 /// <summary>What a new instance sends to the primary's join endpoint.</summary>
-public sealed record JoinRequest(string Code, Guid InstanceId, string Name, string? Url);
+/// <param name="Fingerprint">The joining instance's HTTPS certificate fingerprint, pinned by the others.</param>
+public sealed record JoinRequest(string Code, Guid InstanceId, string Name, string? Url, string? Fingerprint = null);
 
 /// <summary>The primary's answer: a credential for this instance and everything to copy.</summary>
 public sealed record JoinResponse(string Credential, ConfigSnapshot Snapshot);
@@ -37,10 +38,14 @@ public sealed class JoinException(string message, int statusCode) : Exception(me
 /// </summary>
 public sealed class SyncService(
     ConfigStore config, AuthStore auth, MemberStore members, QueryLogCleaner cleaner, IHttpClientFactory httpClientFactory, TimeProvider time,
+    CertificatePins pins, ServerCertificate certificate,
     IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> jsonOptions, ILogger<SyncService> logger)
     : BackgroundService
 {
     public const string HttpClientName = "sync";
+
+    /// <summary>This instance's HTTPS certificate fingerprint, shown so people can compare it.</summary>
+    public string CertificateFingerprint => certificate.Fingerprint;
     public const string InstanceNameHeader = "X-Skjold-Instance-Name";
     public const string InstanceUrlHeader = "X-Skjold-Instance-Url";
     /// <summary>The sender's clock (unix ms), for measuring clock offsets between instances.</summary>
@@ -104,7 +109,7 @@ public sealed class SyncService(
                 }
                 catch (Exception ex)
                 {
-                    var message = ex is OperationCanceledException ? "No heartbeat from the primary for 45 seconds" : ex.Message;
+                    var message = ex is OperationCanceledException ? "No heartbeat from the primary for 45 seconds" : CertificatePins.Describe(ex);
                     logger.LogWarning("Live sync with the primary {Url} stopped: {Message}", config.Local.PrimaryUrl, message);
                     Status = Status with { LastAttempt = time.GetUtcNow(), LastError = message };
                 }
@@ -298,8 +303,8 @@ public sealed class SyncService(
         }
         catch (Exception ex)
         {
-            logger.LogWarning("Sync from primary {Url} failed: {Message}", config.Local.PrimaryUrl, ex.Message);
-            Status = Status with { LastAttempt = now, LastError = ex.Message };
+            logger.LogWarning("Sync from primary {Url} failed: {Message}", config.Local.PrimaryUrl, CertificatePins.Describe(ex));
+            Status = Status with { LastAttempt = now, LastError = CertificatePins.Describe(ex) };
             return false;
         }
         finally
@@ -310,17 +315,19 @@ public sealed class SyncService(
 
     /// <summary>
     /// Joins the group of the primary at <paramref name="primaryUrl"/> with a join code. Replaces this instance's
-    /// config, password and API keys with the primary's.
+    /// config, password and API keys with the primary's. For an https:// primary, <paramref name="fingerprint"/> is the
+    /// certificate the user confirmed: any other is refused.
     /// </summary>
-    public async Task JoinAsync(string primaryUrl, string code, string name, string? ownUrl, CancellationToken cancellationToken)
+    public async Task JoinAsync(string primaryUrl, string code, string name, string? ownUrl, string? fingerprint, CancellationToken cancellationToken)
     {
         await _syncLock.WaitAsync(cancellationToken);
+        using var pinned = fingerprint is null ? null : pins.Expect(fingerprint);
         try
         {
             var client = httpClientFactory.CreateClient(HttpClientName);
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(primaryUrl + "/"), "api/sync/join"))
             {
-                Content = JsonContent.Create(new JoinRequest(code, config.InstanceId, name, ownUrl), options: jsonOptions.Value.SerializerOptions),
+                Content = JsonContent.Create(new JoinRequest(code, config.InstanceId, name, ownUrl, certificate.Fingerprint), options: jsonOptions.Value.SerializerOptions),
             };
             request.Headers.Add(AuthSetup.CsrfHeader, "1");
 
@@ -333,7 +340,11 @@ public sealed class SyncService(
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
             {
-                throw new JoinException($"Can't reach {primaryUrl}: {ex.Message}", StatusCodes.Status502BadGateway);
+                throw new JoinException(
+                    CertificatePins.IsRefusedCertificate(ex)
+                        ? $"{primaryUrl} showed a different certificate than the one you confirmed. Check the address and try again."
+                        : $"Can't reach {primaryUrl}: {ex.Message}",
+                    StatusCodes.Status502BadGateway);
             }
 
             using (response)

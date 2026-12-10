@@ -1699,6 +1699,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/join/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Before joining: the primary's certificate fingerprint, to compare with the one shown next to the join code */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["JoinCheckInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["JoinCheckResponse"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/join": {
         parameters: {
             query?: never;
@@ -2299,6 +2348,7 @@ export interface components {
             superseded: null | components["schemas"]["SupersededInfo"];
             /** Format: int32 */
             maxConcurrentQueries: number;
+            certificateFingerprint: string;
         };
         /** @enum {unknown} */
         InstanceRole: "Primary" | "Replica";
@@ -2314,17 +2364,26 @@ export interface components {
             self: components["schemas"]["InstanceResponse"];
             members: components["schemas"]["MemberInfo"][];
         };
+        JoinCheckInput: {
+            primaryAddress: string;
+        };
+        JoinCheckResponse: {
+            primaryAddress: string;
+            fingerprint: null | string;
+        };
         JoinCodeResponse: {
             code: string;
             /** Format: date-time */
             expiresAt: string;
             primaryAddress: null | string;
+            fingerprint: string;
         };
         JoinInput: {
             primaryAddress: string;
             code: string;
             name: null | string;
             ownAddress: null | string;
+            fingerprint: null | string;
         };
         JoinRequest: {
             code: string;
@@ -2332,6 +2391,7 @@ export interface components {
             instanceId: string;
             name: string;
             url: null | string;
+            fingerprint: null | string;
         };
         JoinResponse: {
             credential: string;
@@ -2585,6 +2645,7 @@ export interface components {
             secretHash: string;
             /** Format: date-time */
             joinedAt: string;
+            fingerprint: null | string;
         };
         SyncedSettings: {
             upstreams: string[];

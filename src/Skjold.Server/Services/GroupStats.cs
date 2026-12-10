@@ -176,7 +176,7 @@ public sealed class GroupStats(
         catch (HttpRequestException e)
         {
             logger.LogDebug(e, "Stats from {Member} failed", member.Name);
-            return (null, "Can't reach it");
+            return (null, CertificatePins.IsRefusedCertificate(e) ? "Its certificate isn't the one the group knows" : "Can't reach it");
         }
         catch (System.Text.Json.JsonException)
         {

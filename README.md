@@ -39,6 +39,7 @@ SkjoldDNS forwards questions to upstream resolvers, such as your router or 1.1.1
 - [Configuration](#configuration)
 - [Logging in and API keys](#logging-in-and-api-keys)
 - [Privacy](#privacy)
+- [HTTPS](#https)
 - [Two or more instances](#two-or-more-instances)
 - [API](#api)
 - [Troubleshooting](#troubleshooting)
@@ -48,7 +49,7 @@ SkjoldDNS forwards questions to upstream resolvers, such as your router or 1.1.1
 
 ## Quick start
 
-You need Docker with Compose. Ports 53 (DNS) and 8080 (web UI) must be free on the host. Images are published for amd64 and arm64 (Raspberry Pi 4 and newer).
+You need Docker with Compose. Ports 53 (DNS) and 9443 (web UI) must be free on the host. Images are published for amd64 and arm64 (Raspberry Pi 4 and newer).
 
 ```sh
 mkdir skjold-dns && cd skjold-dns
@@ -58,7 +59,7 @@ docker compose up -d
 
 To build from source instead, clone the repository and replace `image:` with `build: .` in `compose.yaml`.
 
-1. Open `http://<host>:8080`, choose **Start a new setup**, and pick an admin password. DNS already works before this, but the web UI and API stay locked until a password is set.
+1. Open `https://<host>:9443` and accept the certificate warning (see [HTTPS](#https)), choose **Start a new setup**, and pick an admin password. DNS already works before this, but the web UI and API stay locked until a password is set.
 2. Try it from another machine: `dig @<host> doubleclick.net` should answer `0.0.0.0`.
 3. Point your devices at it. Usually that's the DNS server setting in your router's DHCP options, so every device picks it up.
 
@@ -66,10 +67,10 @@ A fresh install starts with the StevenBlack list and the upstreams 1.1.1.1 and 9
 
 ## Keep it on your home network
 
-SkjoldDNS is made for a home network you trust, and it chooses ease of use over hardening. **Don't make it reachable from the internet:** no port forwards to ports 53 or 8080, and no public server without a firewall in front.
+SkjoldDNS is made for a home network you trust, and it chooses ease of use over hardening. **Don't make it reachable from the internet:** no port forwards to ports 53 or 9443, and no public server without a firewall in front.
 
 - **DNS answers anyone who can reach it.** There is no list of allowed clients; your network decides who gets there. Open to the internet, it becomes an *open resolver*: strangers use it, and attackers use it to flood other people with answers (DNS amplification).
-- **The web UI and API use plain HTTP.** The login throttle (5 wrong passwords, then 30 seconds between attempts per address) stops casual guessing, not a determined attacker.
+- **HTTPS uses a certificate SkjoldDNS made itself,** so browsers warn once (see [HTTPS](#https)). The login throttle (5 wrong passwords, then 30 seconds between attempts per address) stops casual guessing, not a determined attacker.
 - **A fresh instance belongs to whoever opens the web UI first,** until a password is set. Set the password right after starting it, or set `Skjold__AdminPassword` so there's never a window.
 - **Each instance in a group can act as admin on the others** (it relays your changes). Protect every machine that runs SkjoldDNS, and its `data` folder, as well as you protect the password.
 
@@ -88,7 +89,7 @@ SkjoldDNS uses the same ports, so the two can't both run on one machine.
 
 1. Note Pi-hole's upstream DNS servers (Settings → DNS), its lists, and its local DNS records.
 2. Stop Pi-hole: `docker compose stop` in its folder. Leave it there, so you can go back with `docker compose start`.
-3. Start SkjoldDNS. If Pi-hole served its web UI on port 80, map `"80:8080/tcp"` in `compose.yaml`.
+3. Start SkjoldDNS. If Pi-hole served its web UI on port 80, map `"443:9443/tcp"` in `compose.yaml` and open `https://<host>` without a port.
 4. Set the same upstreams (Settings → Upstream DNS), add your lists (Lists), and add your local records (Local DNS). Pi-hole's list URLs work as they are.
 
 If Pi-hole forwarded to your router, use the router's address as SkjoldDNS's upstream too. To have it right from the first start, set `Skjold__DefaultUpstreams__0`.
@@ -102,7 +103,8 @@ Most settings live in the web UI and the API, and are shared by every instance. 
 | `Skjold__DataDir` | `/data` (in Docker) | Database and downloaded lists |
 | `Skjold__Dns__Port` | `53` | DNS port (UDP and TCP) |
 | `Skjold__Dns__Address` | `::` | Address to listen on (`::` means all, IPv4 and IPv6) |
-| `ASPNETCORE_HTTP_PORTS` | `8080` | Web UI and API port inside the container |
+| `ASPNETCORE_HTTPS_PORTS` | `9443` | HTTPS port for the web UI and API inside the container (see [HTTPS](#https)) |
+| `ASPNETCORE_HTTP_PORTS` | *(none)* | Set to `8080` to also serve plain, unencrypted HTTP. Instances still only join each other over HTTPS. |
 | `Skjold__InstanceName` | host name | Name shown in the UI. First start only; rename on the Instances page |
 | `Skjold__DefaultUpstreams__0`, `__1`, … | `1.1.1.1`, `9.9.9.9` | Upstreams. First start only; change them under Settings |
 | `Skjold__SeedDefaultAdlists` | `true` | Add the StevenBlack list on first start |
@@ -140,13 +142,21 @@ Cleanups run on every instance. An instance that's offline runs them when it's b
 
 Questions about your own network (which device has a private address, or bare names like `nas`) are never sent to public upstreams; see [Answering a question](#answering-a-question).
 
+## HTTPS
+
+On first start each instance makes its own certificate (kept in its `data` folder as `https.pfx`, valid for 20 years) and serves the web UI and API over HTTPS on port 9443. No domain name or Let's Encrypt needed, but no authority vouches for it either, so each browser warns the first time. To check that you reached the right machine, compare the certificate's SHA-256 fingerprint in the browser's certificate details with the one on the **Instances** page, then accept it.
+
+There is no plain HTTP unless you turn it on (`ASPNETCORE_HTTP_PORTS`), so the password and session never cross the network unencrypted. From scripts, use `curl -k` (skip the certificate check, fine on your own machine) or `curl --cacert` with the certificate exported from the browser.
+
+Instances talk to each other over HTTPS and *pin* each other's certificates: each one's fingerprint is part of the group's member list, and an instance refuses any other certificate, even one a browser would trust. Keep the `data` folder when you update or move an instance: a new certificate means the others won't talk to it until it joins again.
+
 ## Two or more instances
 
 Run SkjoldDNS on two machines, and your network keeps its DNS (and its blocking) when one of them reboots or breaks. Every machine uses the same `compose.yaml`.
 
 1. Set up the first machine as in the [quick start](#quick-start). It becomes the **primary**.
-2. On the primary, open **Instances** and choose **Add an instance**. It shows its address and a join code like `7KQF-M2XD-9RTB`, which works once and for 10 minutes.
-3. On the new machine, open the web UI, choose **Join an existing setup**, and enter the address and the code. The new machine copies the lists, rules, local DNS, settings, password and API keys, and logs you in.
+2. On the primary, open **Instances** and choose **Add an instance**. It shows its address (like `https://192.168.1.2:9443`), a join code like `7KQF-M2XD-9RTB`, which works once and for 10 minutes, and its certificate fingerprint.
+3. On the new machine, open the web UI, choose **Join an existing setup**, and enter the address and the code. It shows the certificate it found there: check that it's the one the primary shows, then join. The new machine copies the lists, rules, local DNS, settings, password and API keys, and logs you in.
 4. Give your devices both DNS servers, usually in your router's DHCP settings.
 
 ### How it behaves
@@ -173,21 +183,22 @@ The instances talk plain HTTP. Joining sends the group's password hash and API k
 Every endpoint is described at `/openapi/v1.json`. A few examples, with an API key in `$KEY`:
 
 ```sh
-alias curl='curl -H "Authorization: Bearer $KEY"'
+# -k: skip the certificate check (SkjoldDNS made its own certificate; see HTTPS)
+alias curl='curl -k -H "Authorization: Bearer $KEY"'
 
-curl localhost:8080/api/status                          # blocking state, lists, cache
-curl 'localhost:8080/api/check?domain=ads.example.com'  # would it be blocked, and by what?
-curl 'localhost:8080/api/querylog?status=Blocked&limit=20'
-curl 'localhost:8080/api/stats/summary?hours=24'
+curl https://localhost:9443/api/status                   # blocking state, lists, cache
+curl 'https://localhost:9443/api/check?domain=ads.example.com' # would it be blocked, and by what?
+curl 'https://localhost:9443/api/querylog?status=Blocked&limit=20'
+curl 'https://localhost:9443/api/stats/summary?hours=24'
 
-curl -X POST localhost:8080/api/rules -H 'content-type: application/json' \
+curl -X POST https://localhost:9443/api/rules -H 'content-type: application/json' \
      -d '{"type":"Block","match":"Wildcard","value":"tracker.example"}'
-curl -X POST localhost:8080/api/blocking -H 'content-type: application/json' \
+curl -X POST https://localhost:9443/api/blocking -H 'content-type: application/json' \
      -d '{"enabled":false,"durationSeconds":300}'      # pause blocking for 5 minutes
-curl -X POST localhost:8080/api/local-records -H 'content-type: application/json' \
+curl -X POST https://localhost:9443/api/local-records -H 'content-type: application/json' \
      -d '{"name":"nas.home.example","address":"192.168.1.20"}'
-curl -X DELETE localhost:8080/api/cache                 # empty this instance's cache
-curl -X POST 'localhost:8080/api/adlists/update?wait=true'  # download all lists again now
+curl -X DELETE https://localhost:9443/api/cache          # empty this instance's cache
+curl -X POST 'https://localhost:9443/api/adlists/update?wait=true' # download all lists again now
 ```
 
 With more than one instance, a change also answers with an `X-Skjold-Propagation` header: JSON with the config version and, for each instance, `Applied`, `Pending` (connected, but not confirmed within 2 seconds) or `Offline`.
@@ -252,7 +263,7 @@ One SQLite database for configuration and one for the query log, in the data fol
 - The admin password is stored with PBKDF2-SHA256 (600,000 iterations); API keys and member credentials are random, and only their SHA-256 is stored.
 - The UI uses an HttpOnly, SameSite=Strict cookie. Requests that change something also need an `X-Skjold` header (the UI sends it), which blocks cross-site form posts. API keys don't need it.
 - Join codes can only be made by a logged-in admin, not with an API key: an instance that joins receives the password hash, the API key hashes and a member credential.
-- Everything, including sync between instances, is plain HTTP, and DNS answers every client that reaches it. Both are fine on a home network you trust; see [Keep it on your home network](#keep-it-on-your-home-network).
+- Instances talk to each other over HTTPS with pinned certificates ([HTTPS](#https)). The web UI and API are HTTPS only. DNS answers every client that reaches it, which is fine on a home network you trust; see [Keep it on your home network](#keep-it-on-your-home-network).
 - On a fresh instance, whoever opens the web UI first sets the password. Set `Skjold__AdminPassword` to avoid that.
 
 ## Development
@@ -289,7 +300,7 @@ The TypeScript version is pinned to 5.9: `openapi-typescript` needs the TypeScri
 
 Ideas, roughly in order of interest. None of them are promised.
 
-- TLS for the web UI, the API and sync between instances
+- Your own certificate (for example from Let's Encrypt) instead of the one SkjoldDNS makes
 - The primary serves downloaded lists to the replicas (fewer downloads, identical lists everywhere)
 - Prometheus metrics endpoint
 - DNS over HTTPS/TLS upstreams, and conditional forwarding (one domain to your router, the rest elsewhere)

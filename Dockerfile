@@ -29,8 +29,10 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled
 WORKDIR /app
 COPY --from=build /app ./
 COPY --from=build --chown=1654:1654 /data /data
+# HTTPS only (the base image sets an HTTP port; it is cleared here). Set ASPNETCORE_HTTP_PORTS=8080 to add plain HTTP.
 ENV Skjold__DataDir=/data \
-    ASPNETCORE_HTTP_PORTS=8080
+    ASPNETCORE_HTTP_PORTS= \
+    ASPNETCORE_HTTPS_PORTS=9443
 VOLUME /data
-EXPOSE 53/udp 53/tcp 8080/tcp
+EXPOSE 53/udp 53/tcp 9443/tcp
 ENTRYPOINT ["dotnet", "Skjold.Server.dll"]

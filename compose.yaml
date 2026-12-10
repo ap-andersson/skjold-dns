@@ -1,4 +1,4 @@
-# SkjoldDNS: DNS on port 53, web UI and API on port 8080.
+# SkjoldDNS: DNS on port 53, web UI and API on port 9443 (HTTPS).
 #
 # For a second machine, use the same file there, open its web UI and choose
 # "Join an existing setup" with a code from the first machine's Instances page.
@@ -11,7 +11,7 @@ services:
     ports:
       - "53:53/udp"
       - "53:53/tcp"
-      - "8080:8080/tcp"
+      - "9443:9443/tcp"
     volumes:
       - skjold-data:/data
     environment:
