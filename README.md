@@ -58,6 +58,15 @@ curl -LO https://raw.githubusercontent.com/ap-andersson/skjold-dns/main/compose.
 docker compose up -d
 ```
 
+Where the data is kept (settings, lists, query log) is up to you:
+
+- **In a Docker volume** (what `compose.yaml` does): nothing more to do. Docker gives the volume to the container's user.
+- **In a folder next to `compose.yaml`**, easy to see and back up: create it and give it to the user the container runs as (1654) before the first start, then change the volume line to `./data:/data` (`./data:/data:Z` on Fedora/RHEL with SELinux):
+
+  ```sh
+  mkdir data && sudo chown 1654:1654 data
+  ```
+
 To build from source instead, clone the repository and replace `image:` with `build: .` in `compose.yaml`.
 
 1. Open `https://<host>:9443` and accept the certificate warning (see [HTTPS](#https)), choose **Start a new setup**, and pick an admin password. DNS already works before this, but the web UI and API stay locked until a password is set.
