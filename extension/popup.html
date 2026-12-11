@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { width: 270px; padding: 14px; }
+    header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+    header img { height: 22px; }
+    header strong { font-size: 15px; }
+    header button { margin-left: auto; padding: 2px 6px; border: none; background: none; color: var(--muted); }
+    .state { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 8px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--primary); }
+    .paused .dot { background: var(--blocked); }
+    .paused .label { color: var(--blocked); }
+    .pauses { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .pauses button:last-child { grid-column: span 2; }
+    .resume { width: 100%; }
+    .stats { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); text-align: center; }
+    .percent { font-size: 30px; font-weight: 700; line-height: 1.1; }
+    .error { color: var(--blocked); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="icons/skjold.svg" alt="">
+    <strong>SkjoldDNS</strong>
+    <button id="settings" title="Settings">⚙</button>
+  </header>
+
+  <p id="message" class="muted" hidden></p>
+
+  <section id="blocking" hidden>
+    <div class="state"><span class="dot"></span><span class="label" id="state-label"></span></div>
+    <div id="on" hidden>
+      <p class="muted small" style="margin: 0 0 6px">Pause blocking for</p>
+      <div class="pauses">
+        <button data-seconds="60">1 minute</button>
+        <button data-seconds="300">5 minutes</button>
+        <button data-seconds="1800">30 minutes</button>
+        <button data-seconds="3600">1 hour</button>
+        <button data-seconds="">Until I turn it back on</button>
+      </div>
+    </div>
+    <div id="off" hidden>
+      <button class="resume" id="resume">Resume blocking</button>
+    </div>
+  </section>
+
+  <section class="stats" id="stats" hidden>
+    <div class="percent" id="percent"></div>
+    <div class="muted small" id="counts"></div>
+  </section>
+
+  <p class="muted small" id="server" style="margin: 12px 0 0; text-align: center"></p>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

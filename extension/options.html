@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { padding: 16px; max-width: 560px; }
+    label { display: block; font-weight: 600; margin: 14px 0 4px; }
+    textarea, input {
+      width: 100%; box-sizing: border-box; font: 13px ui-monospace, monospace; padding: 6px 8px;
+      background: var(--card); color: var(--fg); border: 1px solid var(--border); border-radius: 6px;
+    }
+    textarea { height: 4.5em; }
+    p.hint { margin: 4px 0 0; }
+    .actions { margin-top: 14px; display: flex; gap: 10px; align-items: center; }
+    .error { color: var(--blocked); }
+  </style>
+</head>
+<body>
+  <form id="form">
+    <label for="servers">SkjoldDNS addresses</label>
+    <textarea id="servers" placeholder="https://10.10.43.11:9443"></textarea>
+    <p class="hint muted small">One per line, any instance of the group. The first one that answers is used, so list another instance as a fallback.</p>
+
+    <label for="key">API key</label>
+    <input id="key" type="password" autocomplete="off" placeholder="skj_…">
+    <p class="hint muted small">A <em>full access</em> key from Settings → Password &amp; API keys (a read-only key can't pause blocking). Kept in this Firefox profile only.</p>
+
+    <div class="actions">
+      <button class="primary" type="submit">Save</button>
+      <span id="result" class="small"></span>
+    </div>
+  </form>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

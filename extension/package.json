@@ -1,0 +1,14 @@
+{
+  "name": "skjold-dns-extension",
+  "private": true,
+  "description": "Firefox extension: pause SkjoldDNS blocking and see the last 24 hours.",
+  "scripts": {
+    "lint": "web-ext lint",
+    "start": "web-ext run",
+    "build": "web-ext build --overwrite-dest",
+    "sign": "web-ext sign --channel=unlisted"
+  },
+  "devDependencies": {
+    "web-ext": "^10.10.0"
+  }
+}

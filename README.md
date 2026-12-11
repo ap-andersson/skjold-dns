@@ -43,6 +43,7 @@ SkjoldDNS forwards questions to upstream resolvers, such as your router or 1.1.1
 - [The log](#the-log)
 - [Two or more instances](#two-or-more-instances)
 - [API](#api)
+- [Firefox extension](#firefox-extension)
 - [Troubleshooting](#troubleshooting)
 - [How it works](#how-it-works)
 - [Development](#development)
@@ -222,6 +223,10 @@ curl -X POST 'https://localhost:9443/api/adlists/update?wait=true' # download al
 ```
 
 With more than one instance, a change also answers with an `X-Skjold-Propagation` header: JSON with the config version and, for each instance, `Applied`, `Pending` (connected, but not confirmed within 2 seconds) or `Offline`.
+
+## Firefox extension
+
+[`extension/`](extension/) has a small Firefox extension: a toolbar button to pause blocking for a while (like the switch at the top of the web UI) and the share of questions stopped in the last 24 hours. It talks to the API with a full access key. See its [README](extension/README.md) for setting it up and signing it.
 
 ## Troubleshooting
 
