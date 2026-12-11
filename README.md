@@ -21,11 +21,15 @@ A DNS sinkhole for your home network, in the spirit of Pi-hole: it stops ads and
 - **Blocks ads and trackers** with the same lists as Pi-hole: hosts files, plain domain lists and Adblock-style (`||domain^`) lists.
 - **Your own domains:** block or allow exact domains, domains with all their subdomains, or regular expressions. Allowing always wins.
 - **Looks behind aliases:** a domain is also stopped when its answer is a CNAME pointing to a stopped domain.
+- **Keeps Firefox and Apple devices on it:** answers their checks so Firefox doesn't switch to its own DNS over HTTPS and iCloud Private Relay doesn't take lookups past it, like Pi-hole does.
 - **Local DNS:** give devices on your network names, with matching reverse lookups.
 - **Fast answers:** a cache that respects each answer's TTL and refreshes popular answers before they expire.
+- **Keeps working when the router hiccups:** identical questions share one upstream question, a lost packet is sent again, and when no upstream answers, a recent answer from the cache is given instead of an error.
 - **Two or more instances:** join a new machine with a one-time code. Changes made on any instance reach the others within milliseconds, and any instance can take over as the primary.
 - **Privacy you choose:** record everything, hide domains, or hide domains and devices, and clean up what's already recorded.
 - **Stats:** a live query log, a timeline, and top domains and devices, for one instance or all of them added up.
+- **A log in plain words:** starts, changes and problems (an upstream that stopped answering, a replica that lost the primary), with when each began and ended, and a dot in the menu for new warnings.
+- **Firefox extension:** pause blocking and see the share stopped today from the toolbar.
 - **API first:** everything the web UI does goes through a documented REST API, with API keys for scripts and dashboards.
 - **Small:** one container with no shell, running as a non-root user, with all data in one volume.
 
@@ -339,7 +343,6 @@ Ideas, roughly in order of interest. None of them are promised.
 - Prometheus metrics endpoint
 - DNS over HTTPS/TLS upstreams, and conditional forwarding (one domain to your router, the rest elsewhere)
 - Local CNAME records
-- Serve stale answers from the cache when no upstream answers
 - Automatic primary failover
 - Query log across all instances, like the overview
 - Per-device and per-group rules
